@@ -48,8 +48,10 @@ const char* cased(const char* t, char* buf, size_t n) {
         size_t e = i;
         while (isAlpha(t[e])) ++e;
         const size_t len = e - i;
-        // Title case: "Gain Map", "How it Works"; single letters and "EQ" stay as they are.
-        const bool keep = lc == LabelCase::Upper || (lc == LabelCase::Title && (len == 1 || (len == 2 && t[i] == 'E' && t[i + 1] == 'Q')));
+        // Title case: "Gain Map", "How it Works"; single letters and abbreviations (EQ, LFO, CPU, FB) stay as they are.
+        bool abbr = false;
+        for (const char* w : {"EQ", "LFO", "CPU", "FB"}) abbr |= std::strlen(w) == len && std::strncmp(t + i, w, len) == 0;
+        const bool keep = lc == LabelCase::Upper || (lc == LabelCase::Title && (len == 1 || abbr));
         const bool cap = lc == LabelCase::Title && (len > 2 || first);
         for (size_t k = i; k < e && k + 1 < n; ++k) buf[k] = keep || (cap && k == i) ? t[k] : lower(t[k]);
         i = std::min(e, n - 1);
@@ -129,7 +131,8 @@ void formatValue(char* buf, size_t size, float v, Unit unit) {
         if (v >= 10000.0f) std::snprintf(buf, size, "%.1f kHz", v / 1000.0f);
         else if (v >= 1000.0f) std::snprintf(buf, size, "%.2f kHz", v / 1000.0f);
         else if (v >= 100.0f) std::snprintf(buf, size, "%.0f Hz", v);
-        else std::snprintf(buf, size, "%.1f Hz", v);
+        else if (v >= 10.0f) std::snprintf(buf, size, "%.1f Hz", v);
+        else std::snprintf(buf, size, "%.2f Hz", v);   // LFO rates
         break;
     case Unit::Percent: std::snprintf(buf, size, "%.0f %%", v * 100.0f); break;
     case Unit::Ratio: std::snprintf(buf, size, "%.1f:1", v); break;

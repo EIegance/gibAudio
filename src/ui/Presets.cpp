@@ -80,7 +80,7 @@ const char* presetCatName(int cat) {
 }
 
 const char* presetCatTitle(int cat) {
-    static const char* const names[kNumPresetCats] = {"Chain", "Denoise", "Gate", "EQ", "Compressor", "Color", "Output"};
+    static const char* const names[kNumPresetCats] = {"Chain", "Denoise", "Gate", "EQ", "Compressor", "Drive", "Output"};
     return cat >= 0 && cat < kNumPresetCats ? names[cat] : "";
 }
 
