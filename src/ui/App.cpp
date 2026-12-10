@@ -1,6 +1,5 @@
 #include "gib_version.h"
 #include "ui/App.h"
-#include "ui/Logo.h"
 #include "engine/ParamsIO.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
@@ -1033,19 +1032,17 @@ void App::frame(float dt) {
 // TOP BAR
 // ====================================================================================
 
-void App::logo(ImVec2 pos, float h) {
-    const float s = S();
+// The wordmark only (no icon mark). Returns its width. A drawn font logo will replace the text.
+float App::logo(ImVec2 pos, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float sz = std::floor(30.0f * s);
-    const ImVec2 a(pos.x, std::floor(pos.y + (h - sz) * 0.5f));
-    const ImU32 ac = col::accent;
-    DrawLogoMark(dl, a, sz, mixCol(ac, col::white, uiStyleIsLight() ? 0.15f : 0.6f), ac, withAlpha(ac, 120));
     ImGui::PushFont(fontTitle());
-    const float ty = std::floor(pos.y + (h - ImGui::GetFontSize()) * 0.5f - 1.0f * s);
-    const float x = a.x + sz + 8.0f * s;
-    dl->AddText(ImVec2(x, ty), col::accent, "gib");
-    dl->AddText(ImVec2(x + ImGui::CalcTextSize("gib").x, ty), col::text, "Audio");
+    const float ty = std::floor(pos.y + (h - ImGui::GetFontSize()) * 0.5f - 1.0f * S());
+    const float gw = ImGui::CalcTextSize("gib").x;
+    dl->AddText(ImVec2(pos.x, ty), col::accent, "gib");
+    dl->AddText(ImVec2(pos.x + gw, ty), col::text, "Audio");
+    const float w = gw + ImGui::CalcTextSize("Audio").x;
     ImGui::PopFont();
+    return w;
 }
 
 void App::topBar(float height) {
@@ -1056,12 +1053,12 @@ void App::topBar(float height) {
     const ImRect r(p0, ImVec2(p0.x + w, p0.y + height));
     DrawChrome(dl, r, Chrome::TopBar);
 
-    logo(ImVec2(p0.x + 12.0f * s, p0.y), height);
+    const float logoW = logo(ImVec2(p0.x + 14.0f * s, p0.y), height);
 
     const float bs = std::floor(28.0f * s);   // button size in this bar
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * s, (bs - ImGui::GetFontSize()) * 0.5f));
     const float cy = std::floor(p0.y + (height - bs) * 0.5f);
-    float x = p0.x + 150.0f * s;
+    float x = std::floor(p0.x + 14.0f * s + logoW + 18.0f * s);
     vSeparator(dl, x, p0.y + 9.0f * s, p0.y + height - 9.0f * s);
     x += 14.0f * s;
 

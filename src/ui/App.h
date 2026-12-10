@@ -146,7 +146,7 @@ private:
     void presetBrowser(int cat, float nameWidth);
     void presetPopup(int cat, float width);
     void modals();
-    void logo(ImVec2 pos, float h);
+    float logo(ImVec2 pos, float h);   // returns its width
 
     std::unique_ptr<SharedState> sharedOwned_;     // the local engine's state (in APO mode: the LISTEN pass-through)
     // UI-side stand-in while APO mode waits for the APO. Never the engine's state:
