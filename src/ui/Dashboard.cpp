@@ -85,14 +85,7 @@ void Layouts::dashboard(App& a, const ImRect& area, float dt) {
         if (a.page == 1) {
             playbackPage(a, body);
         } else {
-            const float meterW = std::floor(112.0f * s), chainH = std::floor(60.0f * s);
-            const float cw = body.GetWidth() - meterW - gap;
-            ImGui::SetCursorScreenPos(body.Min);
-            ImGui::BeginChild("##chain", ImVec2(cw, chainH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            a.chainStrip(chainH);
-            ImGui::EndChild();
-            a.modulePanel(ImRect(ImVec2(body.Min.x, body.Min.y + chainH + gap), ImVec2(body.Min.x + cw, body.Max.y)));
-            meterPair(a, ImRect(ImVec2(body.Max.x - meterW, body.Min.y), body.Max));
+            classicMic(a, body);
         }
         ImGui::PopID();
         return;

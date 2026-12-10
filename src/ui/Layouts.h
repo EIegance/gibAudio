@@ -45,6 +45,8 @@ struct Layouts {
     static void sidebar(App& a, float dt);                           // Sidebar.cpp (whole window)
     static void mini(App& a, float dt);                              // Mini.cpp (whole window)
     static void rack(App& a, const ImRect& area, float dt);          // Rack.cpp
+    static void simple(App& a, const ImRect& area, float dt);        // Simple.cpp (the macro mapping is documented there)
+    static void classicMic(App& a, const ImRect& area);              // Simple.cpp: chain strip, module view, meters
     static void console(App& a, const ImRect& area, float dt);       // Console.cpp
     static void dashboard(App& a, const ImRect& area, float dt);     // Dashboard.cpp (both pages)
     static void rackLoad(const std::map<std::string, std::string>& kv);

@@ -21,7 +21,7 @@ struct LayoutInfo {
 const LayoutInfo kLayouts[kNumLayouts] = {
     {"Classic", "Top bar, chain strip, one module at a time.", true},
     {"Rack", "Every module as a rack unit in one column.", true},
-    {"Simple", "Four macro knobs and voice tiles.", false},
+    {"Simple", "Four macro knobs and voice tiles.", true},
     {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
     {"Mini", "A small always-on-top strip or tile.", true},
@@ -58,6 +58,7 @@ bool Layouts::middle(App& a, const ImRect& area, float dt) {
     switch (a.layout_) {
     case kLayoutPedalboard: pedalboard(a, area, dt); return true;
     case kLayoutRack: rack(a, area, dt); return true;
+    case kLayoutSimple: simple(a, area, dt); return true;
     case kLayoutConsole: console(a, area, dt); return true;
     default: return false;
     }
