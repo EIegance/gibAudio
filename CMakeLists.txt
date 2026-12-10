@@ -103,7 +103,7 @@ add_executable(gibAudio WIN32
   ${GIB_UI_SOURCES})
 target_link_libraries(gibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs comdlg32 shell32)
 # Version shown in the app, on the exe's Details tab and in the installer's name.
-set(GIB_VERSION_LABEL "${PROJECT_VERSION}-beta.1")
+set(GIB_VERSION_LABEL "${PROJECT_VERSION}-beta.2")
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/gib_version.h @ONLY)
 target_include_directories(gibAudio PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/src/ui/res)
 # Factory presets ship next to the exe.

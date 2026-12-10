@@ -1,15 +1,26 @@
-# gibAudio
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/readme-dark.svg">
+    <img alt="gibAudio" src="assets/logo/readme-light.svg" width="300">
+  </picture>
+</p>
 
-Low-latency, low-overhead real-time voice processing for Windows: noise gate, EQ,
-compressor and multiband distortion/saturation ("Drive") for your mic in every app, with live
-visualizations so you can set things accurately. It's built to stay out of the way
-while you game.
+<p align="center">
+  <b>Low-latency voice processing for Windows, built to stay out of the way while you game.</b><br>
+  Noise gate, AI noise removal, EQ, compressor and multiband distortion for your mic in every app,<br>
+  plus an EQ for your headphones or speakers, with live graphs so you can set things by eye.
+</p>
 
-![Noise gate](docs/img/gate.png)
+<p align="center">
+  <a href="https://github.com/EIegance/gibAudio/releases/latest"><b>Download for Windows</b></a>
+  &nbsp;·&nbsp; Windows 10/11, 64-bit &nbsp;·&nbsp; GPL-3.0
+</p>
+
+![gibAudio: the noise gate](docs/img/gate.png)
 
 ## Features
 
-- **Denoise → Gate → AI Denoise → EQ → Compressor → Drive → Output.** While the gate is
+- **Input → Gate → AI Denoise → EQ → Compressor → Drive → Output.** While the gate is
   closed everything after it sleeps, so background noise between sentences costs
   almost no CPU.
 - **Noise gate**: open/close thresholds (hysteresis), attack/hold/release, range,
@@ -58,13 +69,18 @@ while you game.
 
 | | |
 |---|---|
-| ![EQ](docs/img/eq.png) | ![Compressor](docs/img/comp.png) |
-| ![Drive](docs/img/color.png) | ![AI Denoise](docs/img/ai-denoise.png) |
-| ![Drive: the style picker](docs/img/drive-styles.png) | |
+| ![EQ](docs/img/eq.png) **EQ** over the live spectrum | ![Compressor](docs/img/comp.png) **Compressor + Leveler** |
+| ![Drive](docs/img/color.png) **Drive**, six bands | ![Drive: the style picker](docs/img/drive-styles.png) **Drive**: 27 styles |
+| ![AI Denoise](docs/img/ai-denoise.png) **AI Denoise** | ![Playback EQ](docs/img/playback.png) **Playback EQ**: base + gaming mode |
 
-Live on a real mic through the APO (gate closed on room noise, everything after it asleep):
+### Layouts
 
-![APO live](docs/img/apo-live.png)
+The classic layout above is the default. Settings > LAYOUT (PREVIEW) has eight more ways
+to arrange the same controls, among them a pedalboard and a sidebar:
+
+| | |
+|---|---|
+| ![Pedalboard layout](docs/img/pedalboard.png) **Pedalboard** | ![Sidebar layout, Matte Cream style](docs/img/sidebar-light.png) **Sidebar** (Matte Cream style) |
 
 ## Performance
 
@@ -99,7 +115,8 @@ When gibAudio opens for the first time, a short setup wizard walks you through i
 2. a look (dark or light);
 3. which mic: talk, and the level bar that moves is yours;
 4. one administrator prompt installs the effect on your mic (and output, if chosen);
-5. a starting sound, plus a few quiet seconds so noise removal and the gate fit your room.
+5. a starting sound, a few quiet seconds so the gate fits your room, and whether to
+   switch on AI Denoise.
 
 Run it again any time from **Settings > Run setup again**. Uninstalling (Windows
 Settings > Apps) removes gibAudio from every device and puts back whatever it replaced,
