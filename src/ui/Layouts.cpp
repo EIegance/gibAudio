@@ -22,7 +22,7 @@ const LayoutInfo kLayouts[kNumLayouts] = {
     {"Classic", "Top bar, chain strip, one module at a time.", true},
     {"Rack", "Every module as a rack unit in one column.", false},
     {"Simple", "Four macro knobs and voice tiles.", false},
-    {"Sidebar", "Chain and presets in a left rail.", false},
+    {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
     {"Mini", "A small always-on-top strip or tile.", false},
     {"Dashboard", "Mic and playback side by side.", false},
@@ -37,7 +37,12 @@ int Layouts::valid(int l) { return built(l) ? l : (int)kLayoutClassic; }
 const char* Layouts::name(int l) { return kLayouts[l >= 0 && l < kNumLayouts ? l : 0].name; }
 const char* Layouts::description(int l) { return kLayouts[l >= 0 && l < kNumLayouts ? l : 0].description; }
 
-bool Layouts::frame(App&, float) { return false; }
+bool Layouts::frame(App& a, float dt) {
+    switch (a.layout_) {
+    case kLayoutSidebar: sidebar(a, dt); return true;
+    default: return false;
+    }
+}
 
 bool Layouts::middle(App& a, const ImRect& area, float dt) {
     if (a.page != 0) return false;   // the playback page is the same in these layouts
