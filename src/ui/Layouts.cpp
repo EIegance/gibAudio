@@ -25,7 +25,7 @@ const LayoutInfo kLayouts[kNumLayouts] = {
     {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
     {"Mini", "A small always-on-top strip or tile.", true},
-    {"Dashboard", "Mic and playback side by side.", false},
+    {"Dashboard", "Mic and playback side by side.", true},
     {"Console", "The chain as channel strips.", false},
     {"Playback v2", "Reorganised playback page (classic mic page).", true},
 };
@@ -46,6 +46,10 @@ bool Layouts::frame(App& a, float dt) {
 }
 
 bool Layouts::middle(App& a, const ImRect& area, float dt) {
+    if (a.layout_ == kLayoutDashboard) {   // a home page over both the mic and the playback page
+        dashboard(a, area, dt);
+        return true;
+    }
     if (a.page != 0) {   // the playback page is the same in these layouts, except in concept 8
         if (a.layout_ != kLayoutPlayback2) return false;
         playback2(a, area);
@@ -58,7 +62,7 @@ bool Layouts::middle(App& a, const ImRect& area, float dt) {
     }
 }
 
-bool Layouts::wantSpectra(const App& a) { return (a.layout_ == kLayoutPedalboard || a.layout_ == kLayoutRack) && a.page == 0; }
+bool Layouts::wantSpectra(const App& a) { return (a.layout_ == kLayoutPedalboard || a.layout_ == kLayoutRack || a.layout_ == kLayoutDashboard) && a.page == 0; }
 
 bool Layouts::settingsUi(App& a, float width, float height) {
     const float s = S();
