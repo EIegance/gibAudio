@@ -37,15 +37,15 @@ bool startsWith(const std::string& s, const char* prefix) { return s.compare(0, 
 
 // Keys a preset must never set (docs/PRESETS.md, "Never include").
 bool forbiddenKey(const std::string& k) {
-    return k == "bypass" || startsWith(k, "input.") || k == "denoise.learned" || startsWith(k, "denoise.floor");
+    return k == "bypass" || startsWith(k, "input.");
 }
 
 // May a preset of this category set this key?
 bool allowedKey(int cat, const std::string& k) {
     if (forbiddenKey(k)) return false;
-    static const char* const modulePrefix[kNumPresetCats] = {nullptr, "denoise.", "gate.", "eq.", "comp.", "color.", "output."};
+    static const char* const modulePrefix[kNumPresetCats] = {nullptr, "gate.", "eq.", "comp.", "color.", "output."};
     if (cat == kCatChain) {
-        for (int c = kCatDenoise; c < kNumPresetCats; ++c)
+        for (int c = kCatChain + 1; c < kNumPresetCats; ++c)
             if (startsWith(k, modulePrefix[c])) return true;
         return false;
     }
@@ -75,18 +75,17 @@ bool lessNoCase(const std::string& a, const std::string& b) {
 } // namespace
 
 const char* presetCatName(int cat) {
-    static const char* const names[kNumPresetCats] = {"chain", "denoise", "gate", "eq", "comp", "color", "output"};
+    static const char* const names[kNumPresetCats] = {"chain", "gate", "eq", "comp", "color", "output"};
     return cat >= 0 && cat < kNumPresetCats ? names[cat] : "";
 }
 
 const char* presetCatTitle(int cat) {
-    static const char* const names[kNumPresetCats] = {"Chain", "Denoise", "Gate", "EQ", "Compressor", "Drive", "Output"};
+    static const char* const names[kNumPresetCats] = {"Chain", "Gate", "EQ", "Compressor", "Drive", "Output"};
     return cat >= 0 && cat < kNumPresetCats ? names[cat] : "";
 }
 
 int presetCatForModule(int module) {
     switch (module) {
-    case kModDenoise: return kCatDenoise;
     case kModGate: return kCatGate;
     case kModEq: return kCatEq;
     case kModComp: return kCatComp;
@@ -96,19 +95,10 @@ int presetCatForModule(int module) {
     }
 }
 
-void resetModuleToDefault(VoiceParams& p, int module, bool keepLearnedProfile) {
+void resetModuleToDefault(VoiceParams& p, int module) {
     const VoiceParams d = defaultVoiceParams();
     switch (module) {
     case kModInput: p.input = d.input; break;
-    case kModDenoise: {
-        const DenoiseParams old = p.denoise;
-        p.denoise = d.denoise;
-        if (keepLearnedProfile) {
-            p.denoise.learned = old.learned;
-            std::memcpy(p.denoise.floorDb, old.floorDb, sizeof(old.floorDb));
-        }
-        break;
-    }
     case kModGate: p.gate = d.gate; break;
     case kModAi: p.ai = d.ai; break;
     case kModEq: p.eq = d.eq; break;
@@ -122,7 +112,6 @@ void resetModuleToDefault(VoiceParams& p, int module, bool keepLearnedProfile) {
 bool moduleEquals(const VoiceParams& a, const VoiceParams& b, int module) {
     switch (module) {
     case kModInput: return std::memcmp(&a.input, &b.input, sizeof(a.input)) == 0;
-    case kModDenoise: return std::memcmp(&a.denoise, &b.denoise, sizeof(a.denoise)) == 0;
     case kModGate: return std::memcmp(&a.gate, &b.gate, sizeof(a.gate)) == 0;
     case kModAi: return std::memcmp(&a.ai, &b.ai, sizeof(a.ai)) == 0;
     case kModEq: return std::memcmp(&a.eq, &b.eq, sizeof(a.eq)) == 0;
@@ -219,11 +208,11 @@ int PresetLibrary::find(int cat, const std::string& name, bool user) const {
 
 void PresetLibrary::apply(int cat, const Preset& preset, VoiceParams& p) {
     if (cat == kCatChain) {
-        for (int m = kModDenoise; m < kNumModules; ++m)
-            if (m != kModAi) resetModuleToDefault(p, m, true);   // AI Denoise is the user's choice, not part of a sound
+        for (int m = kModInput + 1; m < kNumModules; ++m)
+            if (m != kModAi) resetModuleToDefault(p, m);   // AI Denoise is the user's choice, not part of a sound
     } else {
         for (int m = 0; m < kNumModules; ++m)
-            if (presetCatForModule(m) == cat) resetModuleToDefault(p, m, true);
+            if (presetCatForModule(m) == cat) resetModuleToDefault(p, m);
     }
     std::string filtered;
     for (const auto& [key, value] : parseKeyValues(preset.text))

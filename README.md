@@ -30,12 +30,9 @@ while you game.
   pushes sounds under the floor (room noise, breaths, distant sounds) further down with
   a gentle expander that fades instead of chopping. The gain map shows the leveling
   window and the push-down zone; the history shows boost and reduction.
-- **Denoise**: learns your room's noise in 4 seconds, then removes it with a spectral
-  noise reducer (~250 frequency slices, Wiener gain with decision-directed SNR), so
-  noise is reduced *under* your voice and in word tails, not only in pauses like a
-  gate. ~0.25% CPU; adds ~11 ms (Quality) or ~5 ms (Fast) latency while on.
 - **AI Denoise** (optional, off by default): Xiph's RNNoise neural network removes noise
-  that changes (keyboards, fans, traffic, a TV) and needs no learning. It sits after the
+  under your voice and in word tails, also noise that changes (keyboards, fans, traffic,
+  a TV), and needs no learning. It sits after the
   gate, so it only runs while you talk: ~0.7-0.9% CPU then, almost nothing between
   phrases. Adds a fixed ~30 ms latency while on; STRENGTH blends in the original.
 - **Presets**: 18 full-chain voice presets (podcast, streamer, deep/bright voice,
@@ -62,7 +59,7 @@ while you game.
 | | |
 |---|---|
 | ![EQ](docs/img/eq.png) | ![Compressor](docs/img/comp.png) |
-| ![Drive](docs/img/color.png) | ![Denoise](docs/img/denoise.png) |
+| ![Drive](docs/img/color.png) | ![AI Denoise](docs/img/ai-denoise.png) |
 | ![Drive: the style picker](docs/img/drive-styles.png) | |
 
 Live on a real mic through the APO (gate closed on room noise, everything after it asleep):
@@ -84,8 +81,7 @@ Measured with `gibdsp_bench` (mono, 48 kHz, 10 ms blocks, one desktop core):
 
 Per-style and per-option numbers: `drive_tests --bench`.
 
-The DSP adds **zero latency** except Denoise (~5/11 ms, Fast/Quality, only while it is
-on), AI Denoise (~30 ms while on) and Drive's oversampling (0.64 ms at 2x, 0.79 ms at 4x; none when it is off). The UI
+The DSP adds **zero latency** except AI Denoise (~30 ms, only while it is on) and Drive's oversampling (0.64 ms at 2x, 0.79 ms at 4x; none when it is off). The UI
 caps itself at 60 fps (30 in the background), draws nothing while minimized, and
 the audio thread stops producing visualization data when no one is looking.
 
@@ -167,7 +163,7 @@ Installer: `scripts\package.ps1` builds Release into `build\pkg`, runs every tes
 `dist\gibAudio-<version>-Setup.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 (`winget install JRSoftware.InnoSetup`). The version is `GIB_VERSION_LABEL` in `CMakeLists.txt`.
 
-Developer flags: `--module input|denoise|gate|ai|eq|comp|drive|output`, `--set key=value`,
+Developer flags: `--module input|gate|ai|eq|comp|drive|output`, `--set key=value`,
 `--snapshot out.png` (renders ~2 s of the demo and saves a screenshot), `--live`.
 
 ## License

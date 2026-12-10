@@ -10,7 +10,7 @@
 
 namespace gib {
 
-enum ModuleId : int { kModInput = 0, kModDenoise, kModGate, kModAi, kModEq, kModComp, kModColor, kModOutput, kNumModules };
+enum ModuleId : int { kModInput = 0, kModGate, kModAi, kModEq, kModComp, kModColor, kModOutput, kNumModules };
 
 // Seqlock-protected parameter block. Single writer (UI), any number of readers.
 struct ParamBlock {
@@ -92,31 +92,24 @@ struct Telemetry {
     std::atomic<float> totalLoad{0};
     std::atomic<uint32_t> idle{0};
 
-    // Denoiser: live per-band levels and noise-profile learning.
-    std::atomic<float> denoiseBandDb[kDenoiseBands]{};    // current band level
-    std::atomic<float> denoiseGainDb[kDenoiseBands]{};    // current band attenuation (<= 0)
-    std::atomic<uint32_t> learnDone{0};                   // == learnRequest when finished
-    std::atomic<float> aiVoice{0};                        // AI denoise: the network's voice probability, 0..1
-    std::atomic<float> aiReductionDb{0};                  // AI denoise: output vs input of the last frame
-    std::atomic<float> learnProgress{0};                  // 0..1 while learning
-    std::atomic<float> learnedFloorDb[kDenoiseBands]{};   // result; UI copies into params
+    std::atomic<float> aiVoice{0};         // AI denoise: the network's voice probability, 0..1
+    std::atomic<float> aiReductionDb{0};   // AI denoise: output vs input of the last frame
 };
 
 struct SharedState {
-    static constexpr uint32_t kMagic = 0x47494233;   // "GIB3" (bump on layout change)
+    static constexpr uint32_t kMagic = 0x47494234;   // "GIB4" (bump on layout change)
     uint32_t magic = kMagic;
     uint32_t size = sizeof(SharedState);
 
     ParamBlock params;
     std::atomic<uint64_t> uiHeartbeatMs{0};   // UI writes GetTickCount64() each frame
     // APO mode: several APO instances may run (one per capturing app). Only the
-    // owner publishes telemetry / handles learning; ownership moves if it goes quiet.
+    // owner publishes telemetry; ownership moves if it goes quiet.
     std::atomic<uint64_t> telOwner{0};
     std::atomic<uint64_t> telOwnerBeatMs{0};
     std::atomic<uint64_t> apoBeatMs{0};        // last APOProcess call (any instance)
     std::atomic<uint32_t> apoChannels{0};
     std::atomic<uint32_t> apoMaxFrames{0};
-    std::atomic<uint32_t> learnRequest{0};    // UI increments to start a 4 s noise-profile capture
     Telemetry tel;
     LatestRing<float, kScopeSize> preScope;    // after the input stage
     LatestRing<float, kScopeSize> postScope;   // final output

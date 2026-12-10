@@ -1,7 +1,7 @@
 // gibAudio - first-run setup wizard: what do you want (mic effects, + playback EQ, or
 // just try it), which mic (live level bars), which output, then ONE elevated run of
-// gibAudioApoSetup ("setup" command) for everything, then a starting sound and a
-// two-second room measurement. Shown until finished or skipped; Settings can rerun it.
+// gibAudioApoSetup ("setup" command) for everything, then a starting sound, a
+// two-second room measurement (sets the gate) and the AI Denoise switch. Shown until finished or skipped; Settings can rerun it.
 #include "dsp/EqImport.h"
 #include "ui/App.h"
 #include "ui/Textures.h"
@@ -631,7 +631,7 @@ void App::onboardingModal() {
         break;
     }
     case kObTune: {
-        title("Pick a starting sound", "You can change everything later. Then measure your room so the noise gate and noise removal fit it.");
+        title("Pick a starting sound", "You can change everything later. Then measure your room so the noise gate fits it.");
         const auto& list = presets_.list(kCatChain);
         std::vector<int> picks;
         for (const char* want : {"Natural Clean", "Voice Chat Clarity", "Streamer Punch", "Warm Podcast", "Noisy Room Mechanical Keyboard", "Broadcast Radio Host"})
@@ -661,25 +661,28 @@ void App::onboardingModal() {
         ImGui::TextUnformatted("Measure your room");
         ImGui::PopFont();
         if (obQuietState_ == 0) {
-            if (learnFailed_)
+            if (obQuietFailed_)
                 wrapText(col::closed, "That didn't work: no audio came from the mic. Check it's plugged in (and not muted), then try again.");
             wrapText(col::textDim, "Click, then stay quiet for a few seconds (keep your usual background noise: fans, PC, AC).");
             ImGui::Dummy(ImVec2(0, 4.0f * s));
             if (TextButton("Measure (stay quiet)", Icon::Learn, nullptr, 220.0f * s, true)) {
                 obQuietState_ = 1;
                 obQuietT0_ = time_;
-                startLearn();
+                obQuietHist_ = shared_->history.written.load(std::memory_order_relaxed);
+                obQuietFailed_ = false;
             }
-        } else if (obQuietState_ == 1 && learnFailed_) {   // timed out: back to the button, with a reason
-            obQuietState_ = 0;
         } else if (obQuietState_ == 1) {
-            const float prog = learning() ? learnProgress() : 1.0f;
+            const float prog = std::clamp((float)((time_ - obQuietT0_) / 2.5), 0.0f, 1.0f);
             wrapText(col::text, "Shh... measuring.");
             const ImVec2 a = ImGui::GetCursorScreenPos();
             dl->AddRectFilled(a, ImVec2(a.x + 300.0f * s, a.y + 6.0f * s), col::well, 3.0f * s);
             dl->AddRectFilled(a, ImVec2(a.x + 300.0f * s * prog, a.y + 6.0f * s), ac, 3.0f * s);
             ImGui::Dummy(ImVec2(300.0f * s, 10.0f * s));
-            if (!learning() && time_ - obQuietT0_ > 2.5) {
+            if (time_ - obQuietT0_ > 2.5 && shared_->history.written.load(std::memory_order_relaxed) == obQuietHist_) {
+                // no audio reached the engine (mic not connected, muted, audio service restarting)
+                obQuietState_ = 0;
+                obQuietFailed_ = true;
+            } else if (time_ - obQuietT0_ > 2.5) {
                 // loudest background level the gate saw while quiet -> OPEN 6 dB above it
                 float noise = -120.0f;
                 const int n = std::min(histCount(), (int)(entriesPerSecond() * 2.0f));
@@ -694,11 +697,25 @@ void App::onboardingModal() {
             }
         } else {
             char t[200];
-            std::snprintf(t, sizeof(t), "Done: noise removal learned your room, and the gate opens at %.0f dB. Talk normally: the IN meter should jump well above that.",
+            std::snprintf(t, sizeof(t), "Done: the gate opens at %.0f dB. Talk normally: the IN meter should jump well above that.",
                           obMeasuredThr_);
             wrapText(col::open, t);
             ImGui::Dummy(ImVec2(0, 2.0f * s));
             if (TextButton("Measure again", Icon::Learn, nullptr, 0.0f)) obQuietState_ = 0;
+        }
+        ImGui::Dummy(ImVec2(0, 14.0f * s));
+        ImGui::PushFont(fontBold());
+        ImGui::TextUnformatted("Remove background noise");
+        ImGui::PopFont();
+        wrapText(col::textDim, "AI Denoise removes keyboard, fan, traffic and TV noise while you talk. It adds about 30 ms of delay "
+                               "and rests between phrases. You can switch it on or off later in its module.");
+        ImGui::Dummy(ImVec2(0, 4.0f * s));
+        int32_t aiOn = p.ai.enabled;
+        if (Toggle("AI Denoise", &aiOn, nullptr, 220.0f * s)) {
+            beginAction();
+            p.ai.enabled = aiOn;
+            commit();
+            endAction(p.ai.enabled ? "Setup: AI Denoise on" : "Setup: AI Denoise off");
         }
         back = -1;
         next = kObDone;

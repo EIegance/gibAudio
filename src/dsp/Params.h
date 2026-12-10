@@ -6,7 +6,7 @@
 
 namespace gib {
 
-constexpr uint32_t kParamsSchema = 5;
+constexpr uint32_t kParamsSchema = 6;
 
 enum class ChannelMode : int32_t { MonoLeft = 0, MonoRight, MonoSum, Count };
 
@@ -73,24 +73,6 @@ struct CompParams {
     float belowRangeDb = 12.0f;
 };
 
-// Learned-profile spectral noise reducer (STFT, see Denoiser.h). The noise profile
-// is stored per band (log-spaced, ~1/3 octave), independent of the FFT size.
-constexpr int kDenoiseBands = 32;
-inline constexpr float kDenoiseBandHz[kDenoiseBands] = {
-    50,   61,   74,   89,   108,  131,  159,  193,  234,  284,  345,  418,  507,  616,  747,  906,
-    1099, 1334, 1618, 1963, 2382, 2890, 3506, 4253, 5160, 6260, 7595, 9214, 11178, 13561, 16453, 19961};
-
-struct DenoiseParams {
-    int32_t enabled = 0;
-    float reductionDb = 10.0f;    // most a noise-only frequency is turned down
-    float marginDb = 3.0f;        // sensitivity: treat everything up to this far above the learned noise as noise
-    float attackMs = 2.0f;        // how fast a frequency opens when voice appears in it
-    float releaseMs = 40.0f;      // how fast it is turned back down after the voice leaves it
-    int32_t quality = 1;          // 0 = fast (256-point FFT, ~5 ms), 1 = quality (512, ~11 ms)
-    int32_t learned = 0;          // 0 = no profile yet (module does nothing)
-    float floorDb[kDenoiseBands] = {-90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90};
-};
-
 // AI noise removal (RNNoise, see AiDenoise.h): after the gate, ~30 ms latency while on.
 struct AiDenoiseParams {
     int32_t enabled = 0;
@@ -154,7 +136,6 @@ struct VoiceParams {
     uint32_t schema = kParamsSchema;
     int32_t bypassAll = 0;
     InputParams input;
-    DenoiseParams denoise;
     GateParams gate;
     AiDenoiseParams ai;
     EqParams eq;

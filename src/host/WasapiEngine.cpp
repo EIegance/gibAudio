@@ -324,7 +324,6 @@ void WasapiEngine::threadMain(std::wstring captureId, std::wstring renderId, Aud
             if (w == WAIT_OBJECT_0) break;
 
             if (shared_->params.readIfChanged(params, seq)) chain->setParams(params);
-            chain->serviceControl(*shared_);
 
             // ---- input
             if (demo) {

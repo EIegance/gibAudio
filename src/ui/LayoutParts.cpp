@@ -91,58 +91,6 @@ void scopeScreen(ImDrawList* dl, const ImRect& r, const LatestRing<float, kScope
     label(dl, ImVec2(r.Min.x + 6 * s, r.Min.y + 4 * s), holdDb > -0.3f ? col::closed : col::textDim, b);
 }
 
-void denoiseScreen(App& a, ImDrawList* dl, const ImRect& r, ImU32 ac, bool detail) {
-    const float s = S();
-    const auto& d = a.p.denoise;
-    auto& tel = a.shared().tel;
-    const float grH = std::floor(r.GetHeight() * 0.22f);
-    const DbAxis ax{r.Min.y + grH + 4 * s, r.Max.y - (detail ? 16 * s : 3 * s), -100.0f, -10.0f};
-    const float bw = (r.GetWidth() - 6 * s) / (float)kDenoiseBands;
-    const bool active = d.enabled && d.learned;
-    if (detail) {
-        ImGui::PushFont(fontTiny());
-        for (float db = -80.0f; db <= -20.0f; db += 20.0f) {
-            const float y = std::floor(ax.toY(db)) + 0.5f;
-            dl->AddLine(ImVec2(r.Min.x, y), ImVec2(r.Max.x, y), col::grid);
-            char t[12];
-            std::snprintf(t, sizeof(t), "%.0f", db);
-            dl->AddText(ImVec2(r.Min.x + 4 * s, y - 12 * s), col::textDim, t);
-        }
-    }
-    for (int b = 0; b < kDenoiseBands; ++b) {
-        const float x0 = std::floor(r.Min.x + 3 * s + (float)b * bw) + (detail ? 1.5f * s : 0.5f), x1 = std::floor(r.Min.x + 3 * s + (float)(b + 1) * bw) - (detail ? 1.5f * s : 0.5f);
-        const float level = tel.denoiseBandDb[b].load(std::memory_order_relaxed);
-        const float gain = active ? tel.denoiseGainDb[b].load(std::memory_order_relaxed) : 0.0f;
-        if (level > ax.dbMin && (active || a.learning()))
-            dl->AddRectFilled(ImVec2(x0, ax.toY(std::min(level, ax.dbMax))), ImVec2(x1, ax.y1), withAlpha(col::level, 110));
-        if (d.learned) {
-            const float fy = std::floor(ax.toY(std::clamp(d.floorDb[b], ax.dbMin, ax.dbMax))) + 0.5f;
-            dl->AddRectFilled(ImVec2(x0, fy), ImVec2(x1, ax.y1), withAlpha(ac, 40));
-            dl->AddLine(ImVec2(x0, fy), ImVec2(x1, fy), ac, 1.5f * s);
-        }
-        const float gh = std::clamp(-gain / 24.0f, 0.0f, 1.0f) * (grH - 4 * s);
-        if (gh > 0.5f) GradRect(dl, ImVec2(x0, r.Min.y + 3 * s), ImVec2(x1, r.Min.y + 3 * s + gh), col::warmHi, col::warmLo);
-        if (detail && b % 4 == 0) {
-            char t[12];
-            const float fc = kDenoiseBandHz[b];
-            if (fc >= 1000.0f) std::snprintf(t, sizeof(t), "%.1fk", fc / 1000.0f);
-            else std::snprintf(t, sizeof(t), "%.0f", fc);
-            dl->AddText(ImVec2(x0, r.Max.y - 14 * s), col::textDim, t);
-        }
-    }
-    if (detail) {
-        label(dl, ImVec2(r.Max.x - ImGui::CalcTextSize("reduction per band").x - 8 * s, r.Min.y + 4 * s), col::warm, "reduction per band");
-        ImGui::PopFont();
-    }
-    if (a.learning()) {
-        char t[40];
-        std::snprintf(t, sizeof(t), "listening  %.0f %%", a.learnProgress() * 100.0f);
-        centered(dl, r, col::warm, t);
-    } else if (!d.learned) {
-        centered(dl, r, col::textDim, detail ? "No noise profile yet: open Denoise and click Learn noise" : "no profile yet");
-    }
-}
-
 void gateScreen(App& a, ImDrawList* dl, const ImRect& r, ImU32 ac, bool detail) {
     const float s = S();
     const auto& g = a.p.gate;
@@ -381,12 +329,6 @@ void Layouts::moduleStatus(App& a, int m, char* info, size_t size, ImU32* color)
     info[0] = '\0';
     switch (m) {
     case kModInput: std::snprintf(info, size, "%s", p.input.channelMode == 0 ? "Mono L" : p.input.channelMode == 1 ? "Mono R" : "L + R"); break;
-    case kModDenoise:
-        if (a.learning()) {
-            std::snprintf(info, size, "learning %.0f %%", a.learnProgress() * 100.0f);
-            c = moduleColor(m);
-        } else std::snprintf(info, size, "%s", p.denoise.learned ? "profile learned" : "no profile yet");
-        break;
     case kModGate: {
         const bool open = last.flags & 1;
         std::snprintf(info, size, "%s", open ? "OPEN" : "CLOSED");
@@ -438,7 +380,6 @@ void Layouts::moduleScreen(App& a, int m, const ImRect& r, bool detail) {
     const ImU32 ac = moduleColor(m);
     switch (m) {
     case kModInput: scopeScreen(dl, r, a.shared().preScope, withAlpha(ac, 220), "IN", a.inHold, detail); break;
-    case kModDenoise: denoiseScreen(a, dl, r, ac, detail); break;
     case kModGate: gateScreen(a, dl, r, ac, detail); break;
     case kModAi: aiScreen(a, dl, r, ac, detail); break;
     case kModEq: eqScreen(a, dl, r, ac, detail); break;
@@ -468,12 +409,6 @@ int Layouts::keyKnobs(App& a, int m, KeyKnob out[3]) {
         out[0] = {"gain", "GAIN", &p.input.gainDb, -24, 24, d.input.gainDb, Unit::DbSigned, Scale::Linear,
                   "Level into the chain. Aim for loud speech peaking around -12 dB on the IN meter."};
         return 1;
-    case kModDenoise:
-        out[0] = {"red", "REDUCE", &p.denoise.reductionDb, 0, 30, d.denoise.reductionDb, Unit::Db, Scale::Linear,
-                  "How far noise is turned down, also underneath your voice. 8-14 dB sounds natural; more can sound watery."};
-        out[1] = {"margin", "SENS", &p.denoise.marginDb, 0, 15, d.denoise.marginDb, Unit::Db, Scale::Linear,
-                  "Sensitivity: treat everything up to this far above the learned noise as noise."};
-        return 2;
     case kModGate:
         out[0] = {"thr", "OPEN", &p.gate.thresholdDb, -90, 0, d.gate.thresholdDb, Unit::Db, Scale::Linear,
                   "The gate opens when the mic gets louder than this. Set it just above your background noise."};

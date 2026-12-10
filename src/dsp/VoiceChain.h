@@ -1,4 +1,4 @@
-// gibAudio - the voice chain: Input -> Denoise -> Gate -> AI Denoise -> EQ -> Compressor -> Color -> Output.
+// gibAudio - the voice chain: Input -> Gate -> AI Denoise -> EQ -> Compressor -> Drive -> Output.
 //
 // The gate runs first so that (a) it judges the raw mic level and (b) once it has
 // fully closed, everything after it is skipped: background noise between sentences
@@ -6,7 +6,6 @@
 #pragma once
 #include "dsp/AiDenoise.h"
 #include "dsp/Compressor.h"
-#include "dsp/Denoiser.h"
 #include "dsp/Equalizer.h"
 #include "dsp/Gate.h"
 #include "dsp/Saturator.h"
@@ -28,20 +27,12 @@ public:
     float latencySamples() const;
     bool idle() const { return idle_; }
 
-    // Control-plane work that must run even while the UI is hidden: noise-profile
-    // learning requests/results. Call once per host block from the audio thread.
-    void serviceControl(SharedState& s);
-    // Mark all pending control requests as seen without acting on them (APO
-    // instances that don't own the control plane, or a fresh attach).
-    void syncControl(const SharedState& s) { learnSeen_ = s.learnRequest.load(std::memory_order_relaxed); }
-
 private:
     void processSub(float* x, int n, SharedState* tel);
 
     double fs_ = 48000.0;
     VoiceParams p_;
     float inGain_ = 1.0f, outGain_ = 1.0f;
-    Denoiser denoise_;
     Gate gate_;
     AiDenoiser ai_;
     int closedRun_ = 0;   // samples since the gate fully closed
@@ -50,7 +41,6 @@ private:
     Saturator sat_;
     bool idle_ = false;
     float load_[kNumModules] = {};
-    uint32_t learnSeen_ = 0, learnId_ = 0;
 };
 
 } // namespace gib

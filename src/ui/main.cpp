@@ -6,11 +6,10 @@
 //
 // Command line:
 //   --demo                 use the synthetic voice instead of a microphone
-//   --module <name>        start on input|denoise|gate|ai|eq|comp|drive (or color)|output
+//   --module <name>        start on input|gate|ai|eq|comp|drive (or color)|output
 //   --snapshot <file.png>  render ~2 s with demo input, save a PNG, exit (no settings touched)
 //   --live                 with --snapshot: use the real default mic instead of the demo
 //   --set key=value        override a parameter (see settings.ini keys), repeatable
-//   --learn                start a noise-profile capture right away (for screenshots of the Denoise view)
 //   --ui-open <what>       with --snapshot: open something first: chainpresets | presets | save | resetall | knobedit | styles
 //                          (append -tag to the preset ones for the "By tag" grouping)
 //   --size <W>x<H>         initial window size in unscaled pixels (default 1440x880)
@@ -285,7 +284,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int moduleFromName(const std::wstring& n) {
-    const wchar_t* names[] = {L"input", L"denoise", L"gate", L"ai", L"eq", L"comp", L"color", L"output"};
+    const wchar_t* names[] = {L"input", L"gate", L"ai", L"eq", L"comp", L"color", L"output"};
     static_assert(std::size(names) == gib::kNumModules);
     for (int i = 0; i < gib::kNumModules; ++i)
         if (n == names[i]) return i;
@@ -312,7 +311,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         else if (a == L"--snapshot" && i + 1 < argc) snapshot = argv[++i];
         else if (a == L"--live") live = true;   // snapshot with the real input device
         else if (a == L"--apo") opt.apo = live = true;   // attach to the installed APO (first mic that has it)
-        else if (a == L"--learn") opt.learnAtStart = true;
         else if (a == L"--autostart") autostart = true;
         else if (a == L"--style" && i + 1 < argc) opt.style = _wtoi(argv[++i]);   // UI style index (overrides settings)
         else if (a == L"--layout" && i + 1 < argc) opt.layout = _wtoi(argv[++i]);

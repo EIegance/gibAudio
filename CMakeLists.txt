@@ -51,7 +51,6 @@ target_compile_options(gib_warnings INTERFACE /W4 /WX)
 # ---------------------------------------------------------------- DSP core
 add_library(gibdsp STATIC
   src/dsp/Biquad.cpp
-  src/dsp/Denoiser.cpp
   src/dsp/AiDenoise.cpp
   src/dsp/Resampler.cpp
   src/dsp/Gate.cpp

@@ -81,12 +81,6 @@ const ModuleInfo kModules[kNumModules] = {
      "2. Choose that channel (or click \"Use that\" when gibAudio suggests one).\n"
      "3. Set GAIN so loud speech peaks around -12 dB on the IN meter.\n\n"
      "Invert polarity flips the waveform; leave it off unless you mix this mic with another one."},
-    {"DENOISE", "DENOISE", "Learns your room's steady noise, then removes it - also underneath your voice and in the tails of words, which a gate can't do.",
-     "1. Stay quiet and click LEARN NOISE: 4 seconds of room noise (fans, hiss, hum) are measured.\n"
-     "2. REDUCTION sets how far the noise is turned down.\n"
-     "3. Noise still audible behind your voice? Raise SENSITIVITY. Voice sounds thin or watery? Lower it.\n"
-     "4. RELEASE sets how quickly noise is pulled down again as a word fades.\n\n"
-     "Adds ~11 ms delay (QUALITY) or ~5 ms (FAST). Works on steady noise; keyboard clicks are a job for the Gate."},
     {"GATE", "NOISE GATE", "Mutes the mic between phrases. Opens above OPEN, closes below CLOSE after the hold time.",
      "1. Stay quiet, click \"Set from noise floor\" (or drag the OPEN line just above the background noise).\n"
      "2. Talk: the gate should open instantly and stay open between words. If word endings get cut, raise HOLD or RELEASE.\n"
@@ -96,7 +90,7 @@ const ModuleInfo kModules[kNumModules] = {
      "1. Switch it on: no learning needed.\n"
      "2. STRENGTH: 100 % removes as much as it can; lower it if your voice starts to sound processed.\n\n"
      "It sits after the gate: between phrases the gate already mutes the room, so the network rests and costs almost no CPU. "
-     "Adds a fixed ~30 ms delay while on. Works with or instead of Denoise (Denoise: steady noise, lower delay)."},
+     "Adds a fixed ~30 ms delay while on."},
     {"EQ", "EQUALIZER", "Shapes the tone. Drag the numbered nodes; the bright curve is the total response.",
      "Drag a node: frequency and gain. Mouse wheel over a node: Q (width). Shift = fine.\n"
      "Double-click empty space: add a band. Double-click a node: turn it on/off. Right-click a node: type and slope.\n\n"
@@ -122,8 +116,8 @@ const ModuleInfo kModules[kNumModules] = {
 
 // "gate.threshold" -> "Gate threshold", "eq.band3.gain" -> "EQ band3 gain"
 std::string prettyKey(const std::string& key) {
-    static const char* const from[] = {"input.", "denoise.", "gate.", "eq.", "comp.up.", "comp.", "color.", "output."};
-    static const char* const to[] = {"Input ", "Denoise ", "Gate ", "EQ ", "Leveler ", "Compressor ", "Drive ", "Output "};
+    static const char* const from[] = {"input.", "gate.", "eq.", "comp.up.", "comp.", "color.", "output."};
+    static const char* const to[] = {"Input ", "Gate ", "EQ ", "Leveler ", "Compressor ", "Drive ", "Output "};
     std::string out = key;
     for (size_t i = 0; i < sizeof(from) / sizeof(from[0]); ++i)
         if (key.compare(0, std::strlen(from[i]), from[i]) == 0) {
@@ -195,7 +189,6 @@ void vSeparator(ImDrawList* dl, float x, float y0, float y1) {
 // The one place that knows which modules have a power switch (nullptr = always on).
 int32_t* modulePower(VoiceParams& p, int module) {
     switch (module) {
-    case kModDenoise: return &p.denoise.enabled;
     case kModGate: return &p.gate.enabled;
     case kModAi: return &p.ai.enabled;
     case kModEq: return &p.eq.enabled;
@@ -241,19 +234,13 @@ void App::useShared(SharedState* s) {
     shared_ = s;
     histFrom_ = s->history.written.load(std::memory_order_relaxed);
     s->params.write(p);
-    // A noise capture asked of the previous engine (e.g. the APO's section before Windows
-    // audio restarted, or the wait placeholder) would never be answered: ask this one.
-    if (learnPending_) {
-        learnPending_ = s->learnRequest.fetch_add(1) + 1;
-        learnT0_ = time_;
-    }
 }
 
 void App::pushMonitorParams() {
     // Pass-through: no modules, only the monitor volume. The APO already did the work.
     VoiceParams m = defaultVoiceParams();
     m.input.channelMode = (int32_t)ChannelMode::MonoLeft;   // APO output is the same on every channel
-    m.denoise.enabled = m.gate.enabled = m.eq.enabled = m.comp.enabled = m.sat.enabled = 0;
+    m.ai.enabled = m.gate.enabled = m.eq.enabled = m.comp.enabled = m.sat.enabled = 0;
     m.output.gainDb = monGainDb_;
     m.output.softClip = 1;
     sharedOwned_->params.write(m);
@@ -380,7 +367,7 @@ void App::pullTelemetry(float dt) {
     }
 
     // Spectra: only the views that show them pay for the FFTs.
-    if (module == kModEq || module == kModColor || module == kModDenoise || Layouts::wantSpectra(*this)) {
+    if (module == kModEq || module == kModColor || Layouts::wantSpectra(*this)) {
         const float fs = sampleRate();
         s.preScope.latest(scopeBuf_.data(), Spectrum::N);
         preSpec.update(scopeBuf_.data(), fs, dt);
@@ -649,7 +636,6 @@ void App::init(const Options& o) {
     base_ = prev_ = current();
     refreshPresetState();
     restartEngine();
-    if (o.learnAtStart) startLearn();
 }
 
 void App::shutdown() {
@@ -762,7 +748,7 @@ void App::save() {
 //   - changes while a mouse button is held (a drag) are one step, closed on release;
 //   - a run of mouse-wheel nudges on one parameter is one step, closed after a pause;
 //   - anything else (click, typed value, toggle) is a step of its own;
-//   - explicit actions (preset load, reset, learn) use beginAction()/endAction().
+//   - explicit actions (preset load, reset) use beginAction()/endAction().
 // ====================================================================================
 
 EditState App::current() const {
@@ -861,14 +847,13 @@ void App::redo() {
 }
 
 // ====================================================================================
-// EDIT ACTIONS: reset, presets, noise learning
+// EDIT ACTIONS: reset, presets
 // ====================================================================================
 
 void App::resetModule(int m) {
     if (m < 0 || m >= kNumModules) return;
     beginAction();
-    // Denoise keeps its learned noise profile: that's a measurement of the room, not a setting.
-    resetModuleToDefault(p, m, true);
+    resetModuleToDefault(p, m);
     if (const int cat = presetCatForModule(m); cat >= 0) sel_.set(cat, "", false);
     char label[64];
     std::snprintf(label, sizeof(label), "Reset %s", kModules[m].title);
@@ -877,14 +862,11 @@ void App::resetModule(int m) {
 
 void App::resetAll() {
     beginAction();
-    // Everything back to defaultVoiceParams(), except the two things that describe the
-    // user's hardware/room rather than a sound: the input channel and the learned noise profile.
+    // Everything back to defaultVoiceParams(), except the input channel: that describes
+    // the user's hardware rather than a sound.
     const int32_t channel = p.input.channelMode;
-    const DenoiseParams den = p.denoise;
     p = defaultVoiceParams();
     p.input.channelMode = channel;
-    p.denoise.learned = den.learned;
-    std::memcpy(p.denoise.floorDb, den.floorDb, sizeof(den.floorDb));
     for (int c = 0; c < kNumPresetCats; ++c) sel_.set(c, "", false);
     endAction("Reset all");
 }
@@ -898,7 +880,7 @@ void App::loadPreset(int cat, int index) {
     PresetLibrary::apply(cat, pr, p);
     sel_.set(cat, pr.name.c_str(), pr.user);
     if (cat == kCatChain)   // a chain preset replaces every module's settings: the module browsers start clean
-        for (int c = kCatDenoise; c < kNumPresetCats; ++c) sel_.set(c, "", false);
+        for (int c = kCatChain + 1; c < kNumPresetCats; ++c) sel_.set(c, "", false);
     char label[72];
     std::snprintf(label, sizeof(label), "Load %s preset \"%s\"", presetCatTitle(cat), pr.name.c_str());
     endAction(label);
@@ -935,46 +917,6 @@ void App::refreshPresetState() {
     }
 }
 
-void App::startLearn() {
-    if (learnPending_) return;
-    learnPending_ = shared_->learnRequest.fetch_add(1) + 1;
-    learnT0_ = time_;
-    learnFailed_ = false;
-}
-
-// A finished noise capture becomes the new profile (works even if the Denoise view isn't showing).
-void App::pollLearn() {
-    if (!learnPending_) return;
-    if (shared_->tel.learnDone.load(std::memory_order_acquire) != learnPending_) {
-        // A capture takes 4 s once audio flows. Nothing after 10 s: no engine is processing
-        // this mic (not connected, mic unplugged, audio service restarting). Give up instead
-        // of "listening" forever; the button works again.
-        if (time_ - learnT0_ > 10.0) {
-            learnPending_ = 0;
-            learnFailed_ = true;
-            notify("Couldn't measure the room: no audio reached gibAudio from the mic. Check that the mic is "
-                   "connected and working, then try again.", 8.0);
-        }
-        return;
-    }
-    beginAction();
-    for (int b = 0; b < kDenoiseBands; ++b) p.denoise.floorDb[b] = shared_->tel.learnedFloorDb[b].load(std::memory_order_relaxed);
-    p.denoise.learned = 1;
-    p.denoise.enabled = 1;
-    learnPending_ = 0;
-    endAction("Learn noise profile");
-}
-
-float App::learnProgress() const { return learnPending_ ? shared_->tel.learnProgress.load(std::memory_order_relaxed) : 0.0f; }
-
-void App::clearLearnedProfile() {
-    beginAction();
-    const DenoiseParams d = defaultVoiceParams().denoise;
-    p.denoise.learned = 0;
-    std::memcpy(p.denoise.floorDb, d.floorDb, sizeof(d.floorDb));
-    endAction("Clear noise profile");
-}
-
 // ====================================================================================
 // FRAME
 // ====================================================================================
@@ -988,8 +930,6 @@ void App::frame(float dt) {
 
     undoFrameBegin(ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right));
     pbTick();
-
-    pollLearn();
 
     // Keyboard: Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z (not while typing into a field or dragging).
     if (!io.WantTextInput && !ImGui::IsAnyMouseDown() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
@@ -1082,7 +1022,6 @@ void App::modulePanel(const ImRect& mr) {
     ImGui::PushID(module);
     switch (module) {
     case kModInput: inputView(*this); break;
-    case kModDenoise: denoiseView(*this); break;
     case kModAi: aiView(*this); break;
     case kModGate: gateView(*this); break;
     case kModEq: eqView(*this); break;
@@ -1245,7 +1184,7 @@ void App::topBar(float height) {
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     IconButton("##help", Icon::Help,
                "gibAudio processes your mic through the chain below, left to right:\n"
-               "Input > Denoise > Gate > EQ > Compressor > Drive > Output.\n\n"
+               "Input > Gate > AI Denoise > EQ > Compressor > Drive > Output.\n\n"
                "Click a module to edit it. Its power button turns it on or off.\n\n"
                "Knobs: drag up/down, or use the mouse wheel. Hold Shift for fine steps.\n"
                "Click the value under a knob to type it (1.2k, -3 db, 50%). Enter or clicking away applies, Esc cancels.\n"
@@ -1544,7 +1483,7 @@ void App::presetPopup(int cat, float width) {
         ImGui::PushFont(fontSmall());
         ImGui::TextColored(toVec4(col::textFaint), "%s",
                            cat == kCatChain
-                               ? "Hover a preset to read what it does. A chain preset sets every module except Input and keeps your learned noise profile."
+                               ? "Hover a preset to read what it does. A chain preset sets every module except Input and AI Denoise."
                                : "Hover a preset to read what it does. A module preset only changes this module.");
         ImGui::PopFont();
     }
@@ -1607,7 +1546,7 @@ void App::modals() {
         ImGui::PushFont(fontSmall());
         ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
         ImGui::TextColored(toVec4(col::textDim), "%s",
-                           cat == kCatChain ? "Stores every module except Input. Your learned noise profile is not part of a preset."
+                           cat == kCatChain ? "Stores every module except Input and AI Denoise."
                                             : "Stores only this module's settings.");
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
@@ -1661,7 +1600,7 @@ void App::modals() {
         ImGui::PopFont();
         ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
         ImGui::TextColored(toVec4(col::textDim), "%s",
-                           "All modules go back to their default settings. Your input channel and learned noise profile are kept.\n\n"
+                           "All modules go back to their default settings. Your input channel is kept.\n\n"
                            "You can bring everything back with Undo (Ctrl+Z).");
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 8.0f * s));
@@ -1740,7 +1679,6 @@ void App::toggleBypass() {
 void App::backgroundTick(float dt) {
     time_ += dt;
     if (apoMode_) apoTick();
-    pollLearn();
     pbTick();
     if (dirty_ && opt_.persist && time_ - dirtyAt_ > 2.0) save();
 }
@@ -1971,12 +1909,6 @@ void App::chainStrip(float h) {
         ImU32 infoCol = col::textDim;
         switch (m) {
         case kModInput: std::snprintf(info, sizeof(info), "%s", p.input.channelMode == 0 ? "Mono L" : p.input.channelMode == 1 ? "Mono R" : "L + R"); break;
-        case kModDenoise:
-            if (learning()) {
-                std::snprintf(info, sizeof(info), "learning %.0f %%", learnProgress() * 100.0f);
-                infoCol = mc;
-            } else std::snprintf(info, sizeof(info), "%s", p.denoise.learned ? "profile learned" : "no profile yet");
-            break;
         case kModGate: {
             const bool open = last.flags & 1;
             std::snprintf(info, sizeof(info), "%s", open ? "OPEN" : "CLOSED");
@@ -2085,8 +2017,7 @@ void App::moduleHeader(float h) {
     right -= bs + 6.0f * s;
     ImGui::SetCursorScreenPos(ImVec2(right, cy));
     char tip[96];
-    std::snprintf(tip, sizeof(tip), "Reset %s to its default settings (can be undone)%s", info.title,
-                  module == kModDenoise ? ". The learned noise profile is kept." : "");
+    std::snprintf(tip, sizeof(tip), "Reset %s to its default settings (can be undone)", info.title);
     if (IconButton("##reset", Icon::Reset, tip, st)) resetModule(module);
     if (cat >= 0) {
         right -= 12.0f * s;

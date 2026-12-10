@@ -7,7 +7,7 @@
 
 namespace gib::ui {
 
-enum PresetCat : int { kCatChain = 0, kCatDenoise, kCatGate, kCatEq, kCatComp, kCatColor, kCatOutput, kNumPresetCats };
+enum PresetCat : int { kCatChain = 0, kCatGate, kCatEq, kCatComp, kCatColor, kCatOutput, kNumPresetCats };
 
 const char* presetCatName(int cat);        // folder / preset.category value: "chain", "gate", ...
 const char* presetCatTitle(int cat);       // for the UI: "Chain", "Gate", ...
@@ -23,9 +23,8 @@ struct Preset {
     bool user = false;         // from %APPDATA% (true) or shipped with the app (false)
 };
 
-// Resets `module` (ModuleId) to defaultVoiceParams(). For Denoise the learned noise
-// profile is kept when keepLearnedProfile is set: it describes the room, not a sound.
-void resetModuleToDefault(VoiceParams& p, int module, bool keepLearnedProfile);
+// Resets `module` (ModuleId) to defaultVoiceParams().
+void resetModuleToDefault(VoiceParams& p, int module);
 // Bytes of one module's parameters (for "is this preset still unmodified?" checks).
 bool moduleEquals(const VoiceParams& a, const VoiceParams& b, int module);
 
@@ -43,9 +42,9 @@ public:
 
     // Applies a preset as docs/PRESETS.md specifies:
     //   module preset: reset that module to default, then apply its keys;
-    //   chain preset:  reset every module except Input, keep the learned denoise profile, then apply.
-    // Keys outside the category's allowed prefixes are ignored (so are input.*, bypass,
-    // denoise.learned and denoise.floorN).
+    //   chain preset:  reset every module except Input and AI Denoise, then apply.
+    // Keys outside the category's allowed prefixes are ignored (so are input.*, ai.*, bypass,
+    // and the keys of the removed Denoise module).
     static void apply(int cat, const Preset& preset, VoiceParams& p);
     // The text of a preset file for `p`: header keys + only this category's parameter keys.
     static std::string serialize(int cat, const VoiceParams& p, const std::string& name, const std::string& description,

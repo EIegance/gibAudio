@@ -67,9 +67,6 @@ int wmain(int argc, wchar_t** argv) {
             changed = true;
         }
     if (changed) { link.publish(p); link.flush(); }
-    uint32_t learnId = 0;   // --learn: request a noise-profile capture and follow its progress
-    for (int i = 2; i < argc; ++i)
-        if (std::wstring(argv[i]) == L"--learn") learnId = s->learnRequest.fetch_add(1) + 1;
 
     std::printf("connected: %ls\n", link.state() ? L"yes" : L"no");
     for (int t = 0; t < seconds * 4; ++t) {
@@ -86,8 +83,6 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("processing=%d fs=%u ch=%u frames=%u  in %6.1f dB  out %6.1f dB  load %.3f%%  gate %s\n",
                     link.processing() ? 1 : 0, s->tel.sampleRate.load(), s->apoChannels.load(), s->apoMaxFrames.load(), in, out,
                     s->tel.totalLoad.load() * 100.0f, (h[63].flags & 1) ? "open" : "closed");
-        if (learnId)
-            std::printf("  learn %u: progress %.0f %%, done id %u\n", learnId, s->tel.learnProgress.load() * 100.0f, s->tel.learnDone.load());
     }
     if (ac) ac->Stop();
     if (cap) cap->Release();

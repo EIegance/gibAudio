@@ -344,7 +344,6 @@ STDMETHODIMP GibApo::LockForProcess(UINT32 nIn, APO_CONNECTION_DESCRIPTOR** in, 
     if (SharedState* s = section_.state()) {
         paramSeq_ = 0;
         s->params.readIfChanged(params_, paramSeq_);
-        chain_.syncControl(*s);
         s->apoChannels.store(channels_, std::memory_order_relaxed);
         s->apoMaxFrames.store(maxFrames_, std::memory_order_relaxed);
     }
@@ -378,7 +377,7 @@ STDMETHODIMP_(void) GibApo::APOProcess(UINT32 nIn, APO_CONNECTION_PROPERTY** in,
     SharedState* tel = nullptr;
     if (SharedState* s = section_.state()) {
         if (s->params.readIfChanged(params_, paramSeq_)) chain_.setParams(params_);
-        // One instance (the "owner") drives telemetry and noise learning; another
+        // One instance (the "owner") drives telemetry; another
         // takes over if the owner stops processing for half a second.
         const uint64_t now = GetTickCount64();
         s->apoBeatMs.store(now, std::memory_order_relaxed);
@@ -389,10 +388,7 @@ STDMETHODIMP_(void) GibApo::APOProcess(UINT32 nIn, APO_CONNECTION_PROPERTY** in,
             s->telOwnerBeatMs.store(now, std::memory_order_relaxed);
             s->tel.sampleRate.store((uint32_t)fs_, std::memory_order_relaxed);
             s->tel.latencyMs.store(1000.0f * chain_.latencySamples() / fs_, std::memory_order_relaxed);
-            chain_.serviceControl(*s);
             if (now - s->uiHeartbeatMs.load(std::memory_order_relaxed) < 1000) tel = s;
-        } else {
-            chain_.syncControl(*s);
         }
     }
 

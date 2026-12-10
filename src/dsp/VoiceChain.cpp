@@ -25,7 +25,6 @@ inline float peakOf(const float* x, int n) {
 
 void VoiceChain::prepare(double fs) {
     fs_ = fs;
-    denoise_.prepare(fs);
     gate_.prepare(fs);
     ai_.prepare(fs, kSubBlock);
     eq_.prepare(fs);
@@ -40,7 +39,6 @@ void VoiceChain::setParams(const VoiceParams& p) {
     p_ = p;
     inGain_ = dbToLin(p.input.gainDb) * (p.input.invertPolarity ? -1.0f : 1.0f);
     outGain_ = dbToLin(p.output.gainDb);
-    denoise_.setParams(p.denoise);
     gate_.setParams(p.gate);
     ai_.setParams(p.ai);
     eq_.setParams(p.eq);
@@ -51,7 +49,7 @@ void VoiceChain::setParams(const VoiceParams& p) {
 
 float VoiceChain::latencySamples() const {
     if (p_.bypassAll) return 0.0f;
-    return (p_.sat.enabled ? sat_.latencySamples() : 0.0f) + (float)denoise_.latencySamples() + (float)ai_.latencySamples();
+    return (p_.sat.enabled ? sat_.latencySamples() : 0.0f) + (float)ai_.latencySamples();
 }
 
 void VoiceChain::process(const float* in, int inCh, float* out, int outCh, int frames, SharedState* tel) {
@@ -107,8 +105,6 @@ void VoiceChain::processSub(float* x, int n, SharedState* tel) {
         t[kModInput + 1] = Clock::now();
     }
 
-    denoise_.process(x, n);   // no-op unless enabled+learned or learning
-    if (timing) t[kModDenoise + 1] = Clock::now();
     if (p_.gate.enabled) gate_.process(x, n);
     if (timing) t[kModGate + 1] = Clock::now();
 
@@ -162,26 +158,6 @@ void VoiceChain::processSub(float* x, int n, SharedState* tel) {
     tel->tel.idle.store(idle_ ? 1u : 0u, std::memory_order_relaxed);
     tel->tel.aiVoice.store(ai_.voiceProbability(), std::memory_order_relaxed);
     tel->tel.aiReductionDb.store(ai_.reductionDb(), std::memory_order_relaxed);
-    for (int b = 0; b < kDenoiseBands; ++b) {
-        tel->tel.denoiseBandDb[b].store(denoise_.bandDb(b), std::memory_order_relaxed);
-        tel->tel.denoiseGainDb[b].store(denoise_.bandGainDb(b), std::memory_order_relaxed);
-    }
-}
-
-void VoiceChain::serviceControl(SharedState& s) {
-    const uint32_t req = s.learnRequest.load(std::memory_order_acquire);
-    if (req != learnSeen_) {
-        learnSeen_ = req;
-        learnId_ = req;
-        denoise_.startLearning(4.0f);
-    }
-    if (denoise_.learning()) s.tel.learnProgress.store(denoise_.learnProgress(), std::memory_order_relaxed);
-    float prof[kDenoiseBands];
-    if (denoise_.takeLearnedProfile(prof)) {
-        for (int b = 0; b < kDenoiseBands; ++b) s.tel.learnedFloorDb[b].store(prof[b], std::memory_order_relaxed);
-        s.tel.learnProgress.store(1.0f, std::memory_order_relaxed);
-        s.tel.learnDone.store(learnId_, std::memory_order_release);
-    }
 }
 
 } // namespace gib
