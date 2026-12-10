@@ -20,13 +20,13 @@ struct LayoutInfo {
 // Indexed by LayoutId. Listed in Settings in this order.
 const LayoutInfo kLayouts[kNumLayouts] = {
     {"Classic", "Top bar, chain strip, one module at a time.", true},
-    {"Rack", "Every module as a rack unit in one column.", false},
-    {"Simple", "Four macro knobs and voice tiles.", false},
+    {"Rack", "Every module as a rack unit in one column.", true},
+    {"Simple", "Four macro knobs and voice tiles.", true},
     {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
     {"Mini", "A small always-on-top strip or tile.", true},
-    {"Dashboard", "Mic and playback side by side.", false},
-    {"Console", "The chain as channel strips.", false},
+    {"Dashboard", "Mic and playback side by side.", true},
+    {"Console", "The chain as channel strips.", true},
     {"Playback v2", "Reorganised playback page (classic mic page).", true},
 };
 
@@ -46,6 +46,10 @@ bool Layouts::frame(App& a, float dt) {
 }
 
 bool Layouts::middle(App& a, const ImRect& area, float dt) {
+    if (a.layout_ == kLayoutDashboard) {   // a home page over both the mic and the playback page
+        dashboard(a, area, dt);
+        return true;
+    }
     if (a.page != 0) {   // the playback page is the same in these layouts, except in concept 8
         if (a.layout_ != kLayoutPlayback2) return false;
         playback2(a, area);
@@ -53,11 +57,14 @@ bool Layouts::middle(App& a, const ImRect& area, float dt) {
     }
     switch (a.layout_) {
     case kLayoutPedalboard: pedalboard(a, area, dt); return true;
+    case kLayoutRack: rack(a, area, dt); return true;
+    case kLayoutSimple: simple(a, area, dt); return true;
+    case kLayoutConsole: console(a, area, dt); return true;
     default: return false;
     }
 }
 
-bool Layouts::wantSpectra(const App& a) { return a.layout_ == kLayoutPedalboard && a.page == 0; }
+bool Layouts::wantSpectra(const App& a) { return (a.layout_ == kLayoutPedalboard || a.layout_ == kLayoutRack || a.layout_ == kLayoutDashboard || a.layout_ == kLayoutConsole) && a.page == 0; }
 
 bool Layouts::settingsUi(App& a, float width, float height) {
     const float s = S();
@@ -106,8 +113,9 @@ bool Layouts::settingsUi(App& a, float width, float height) {
 void Layouts::load(App&, const std::map<std::string, std::string>& kv) {
     pedalLoad(kv);
     miniLoad(kv);
+    rackLoad(kv);
 }
 
-std::string Layouts::save(const App&) { return pedalSave() + miniSave(); }
+std::string Layouts::save(const App&) { return pedalSave() + miniSave() + rackSave(); }
 
 } // namespace gib::ui

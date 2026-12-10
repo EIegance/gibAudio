@@ -654,7 +654,14 @@ void App::commit() {
 VoiceParams App::engineParams() const {
     VoiceParams q = p;
     if (muted_) q.output.gainDb = -200.0f;
+    if (audition_) q.bypassAll = 1;
     return q;
+}
+
+void App::setAudition(bool on) {
+    if (on == audition_) return;
+    audition_ = on;
+    shared_->params.write(engineParams());
 }
 
 void App::setMuted(bool m) {

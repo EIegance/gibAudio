@@ -120,11 +120,14 @@ public:
     // Session-only mute: the engine gets the output gain at -200 dB; p is untouched.
     bool muted() const { return muted_; }
     void setMuted(bool m);
+    // "Hold to hear BEFORE" (Simple mode): the engine bypasses the chain while on; p is untouched.
+    void setAudition(bool on);
 
 private:
     friend struct Layouts;
     int32_t layout_ = 0;
     bool muted_ = false;
+    bool audition_ = false;
     VoiceParams engineParams() const;           // p, or p silenced while muted
     // ---- audio engine plumbing (App.cpp, "AUDIO ENGINE" section). Everything that
     // knows about WasapiEngine / devices lives there, behind these few functions.
