@@ -120,6 +120,34 @@ int main() {
         CHECK(SUCCEEDED(apo->QueryInterface(__uuidof(IAudioProcessingObjectRT), (void**)&rt)), "RT");
         CHECK(SUCCEEDED(apo->QueryInterface(__uuidof(IAudioProcessingObjectConfiguration), (void**)&cfg)), "cfg");
         CHECK(SUCCEEDED(apo->QueryInterface(__uuidof(IAudioSystemEffects2), (void**)&fx2)), "sysfx2");
+        {   // audiodg creates APOs aggregated: outer unknown + IID_IUnknown
+            struct Outer : IUnknown {
+                ULONG refs = 1;
+                IUnknown* inner = nullptr;
+                STDMETHOD(QueryInterface)(REFIID riid, void** ppv) override {
+                    if (riid == __uuidof(IUnknown)) { *ppv = this; AddRef(); return S_OK; }
+                    return inner->QueryInterface(riid, ppv);   // inner is non-delegating
+                }
+                STDMETHOD_(ULONG, AddRef)() override { return ++refs; }
+                STDMETHOD_(ULONG, Release)() override { return --refs; }
+            } outer;
+            CHECK(cf->CreateInstance(&outer, __uuidof(IAudioProcessingObject), (void**)&outer.inner) == CLASS_E_NOAGGREGATION,
+                  "aggregation needs IUnknown");
+            CHECK(SUCCEEDED(cf->CreateInstance(&outer, __uuidof(IUnknown), (void**)&outer.inner)) && outer.inner, "aggregated create");
+            if (outer.inner) {
+                IAudioProcessingObject* a = nullptr;
+                CHECK(SUCCEEDED(outer.QueryInterface(__uuidof(IAudioProcessingObject), (void**)&a)) && a, "QI through outer");
+                const ULONG before = outer.refs;
+                if (a) {
+                    CHECK(outer.refs == before, "refs");
+                    a->AddRef();   // delegates to the outer object
+                    CHECK(outer.refs == before + 1, "inner AddRef delegates to outer");
+                    a->Release();
+                    a->Release();
+                }
+                outer.inner->Release();   // inner's own (non-delegating) reference
+            }
+        }
         APO_REG_PROPERTIES* reg = nullptr;
         CHECK(SUCCEEDED(apo->GetRegistrationProperties(&reg)) && reg && reg->clsid == kClsid, "reg props");
         CoTaskMemFree(reg);

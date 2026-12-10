@@ -59,6 +59,12 @@ add_executable(apo_host_test tests/apo_host_test.cpp)
 target_link_libraries(apo_host_test PRIVATE gibdsp ole32)
 add_dependencies(apo_host_test GibAudioApo)
 
+# Elevated configurator: install/uninstall the APO on endpoints.
+add_executable(GibAudioApoSetup src/apo/ApoSetup.cpp src/apo/ApoSetup.manifest)
+target_link_libraries(GibAudioApoSetup PRIVATE gib_warnings advapi32 ole32 shell32 uuid version)
+target_link_options(GibAudioApoSetup PRIVATE /MANIFESTUAC:NO)   # UAC level comes from ApoSetup.manifest (asInvoker)
+add_dependencies(GibAudioApoSetup GibAudioApo)
+
 # Console check of a live APO install: is it loaded, processing, what levels.
 add_executable(apo_monitor tests/apo_monitor.cpp src/host/ApoClient.cpp)
 target_link_libraries(apo_monitor PRIVATE gibdsp)

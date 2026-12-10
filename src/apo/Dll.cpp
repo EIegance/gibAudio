@@ -35,11 +35,12 @@ public:
     STDMETHOD(CreateInstance)(IUnknown* outer, REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        if (outer) return CLASS_E_NOAGGREGATION;
-        auto* apo = new (std::nothrow) GibApo();
+        // Aggregation (how audiodg creates APOs) must ask for IUnknown.
+        if (outer && riid != __uuidof(IUnknown)) return CLASS_E_NOAGGREGATION;
+        auto* apo = new (std::nothrow) GibApo(outer);
         if (!apo) return E_OUTOFMEMORY;
-        const HRESULT hr = apo->QueryInterface(riid, ppv);
-        apo->Release();
+        const HRESULT hr = apo->NonDelegatingQueryInterface(riid, ppv);
+        apo->NonDelegatingRelease();
         return hr;
     }
     STDMETHOD(LockServer)(BOOL lock) override {
@@ -65,6 +66,10 @@ const std::wstring kApoKey = std::wstring(L"SOFTWARE\\Classes\\AudioEngine\\Audi
 extern "C" HRESULT __stdcall DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;
     *ppv = nullptr;
+    wchar_t c[64], i[64];
+    StringFromGUID2(clsid, c, 64);
+    StringFromGUID2(riid, i, 64);
+    apoLog(L"DllGetClassObject %ls %ls", c, i);
     if (clsid != kGibApoClsid) return CLASS_E_CLASSNOTAVAILABLE;
     return g_factory.QueryInterface(riid, ppv);
 }

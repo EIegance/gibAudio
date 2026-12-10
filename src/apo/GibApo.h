@@ -27,19 +27,35 @@ inline constexpr wchar_t kGibApoClsidStr[] = L"{9A7A9FF5-8578-4AB4-9608-59105AE9
 inline constexpr APO_FLAG kGibApoFlags = APO_FLAG(APO_FLAG_DEFAULT | APO_FLAG_INPLACE);
 
 extern std::atomic<long> g_dllObjects;
+// Appends a line to %ProgramData%\GibAudio\apo.log. Never call from APOProcess.
+void apoLog(const wchar_t* fmt, ...);
+
+// COM aggregation support: the audio engine creates APOs with an outer unknown.
+// Same vtable layout as IUnknown.
+struct INonDelegatingUnknown {
+    virtual HRESULT STDMETHODCALLTYPE NonDelegatingQueryInterface(REFIID riid, void** ppv) = 0;
+    virtual ULONG STDMETHODCALLTYPE NonDelegatingAddRef() = 0;
+    virtual ULONG STDMETHODCALLTYPE NonDelegatingRelease() = 0;
+};
 
 class GibApo final : public IAudioProcessingObject,
                      public IAudioProcessingObjectRT,
                      public IAudioProcessingObjectConfiguration,
-                     public IAudioSystemEffects2 {
+                     public IAudioSystemEffects2,
+                     public INonDelegatingUnknown {
 public:
-    GibApo();
+    explicit GibApo(IUnknown* outer);
     ~GibApo();
 
-    // IUnknown
+    // IUnknown (delegates to the outer object when aggregated)
     STDMETHOD(QueryInterface)(REFIID riid, void** ppv) override;
     STDMETHOD_(ULONG, AddRef)() override;
     STDMETHOD_(ULONG, Release)() override;
+
+    // INonDelegatingUnknown (the object's own identity and ref count)
+    HRESULT STDMETHODCALLTYPE NonDelegatingQueryInterface(REFIID riid, void** ppv) override;
+    ULONG STDMETHODCALLTYPE NonDelegatingAddRef() override;
+    ULONG STDMETHODCALLTYPE NonDelegatingRelease() override;
 
     // IAudioProcessingObject
     STDMETHOD(Reset)() override;
@@ -69,6 +85,7 @@ public:
 private:
     HRESULT checkFormat(IAudioMediaType* opposite, IAudioMediaType* requested, IAudioMediaType** supported);
 
+    IUnknown* outer_ = nullptr;
     std::atomic<ULONG> ref_{1};
     bool initialized_ = false;
     bool locked_ = false;

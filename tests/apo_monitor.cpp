@@ -39,8 +39,9 @@ int wmain(int argc, wchar_t** argv) {
     if (en && SUCCEEDED(en->GetDevice(id.c_str(), &dev)) && SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&ac))) {
         WAVEFORMATEX* wf = nullptr;
         ac->GetMixFormat(&wf);
-        if (SUCCEEDED(ac->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 200000, 0, wf, nullptr)) &&
-            SUCCEEDED(ac->GetService(__uuidof(IAudioCaptureClient), (void**)&cap)))
+        const HRESULT hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 200000, 0, wf, nullptr);
+        std::printf("recording %u Hz %u ch: Initialize hr=0x%08lx\n",wf ? wf->nSamplesPerSec : 0, wf ? wf->nChannels : 0, (unsigned long)hr);
+        if (SUCCEEDED(hr) && SUCCEEDED(ac->GetService(__uuidof(IAudioCaptureClient), (void**)&cap)))
             ac->Start();
         CoTaskMemFree(wf);
     } else {

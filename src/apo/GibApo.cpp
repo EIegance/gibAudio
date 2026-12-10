@@ -4,12 +4,43 @@
 #include <propkeydef.h>
 #include <propvarutil.h>
 
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <new>
 
 namespace gib {
 
 std::atomic<long> g_dllObjects{0};
+
+// Diagnostics for the non-real-time paths only: %ProgramData%\GibAudio\apo.log.
+void apoLog(const wchar_t* fmt, ...) {
+    wchar_t msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(msg, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char line[1024];
+    const int n = std::snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d.%03d pid %lu  %ls\r\n", t.wYear, t.wMonth, t.wDay,
+                                t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentProcessId(), msg);
+    const std::wstring path = gibDataDir() + L"\\apo.log";
+    HANDLE f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 1 << 20) {   // keep it small
+        CloseHandle(f);
+        f = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return;
+    }
+    DWORD w;
+    if (n > 0) WriteFile(f, line, (DWORD)std::min<size_t>((size_t)n, sizeof(line) - 1), &w, nullptr);
+    CloseHandle(f);
+}
+
 
 namespace {
 
@@ -96,19 +127,28 @@ std::wstring endpointFromProps(IPropertyStore* props) {
 
 } // namespace
 
-GibApo::GibApo() {
+GibApo::GibApo(IUnknown* outer) {
+    // The audio engine aggregates APOs: delegate IUnknown to the outer object then.
+    outer_ = outer ? outer : reinterpret_cast<IUnknown*>(static_cast<INonDelegatingUnknown*>(this));
     g_dllObjects.fetch_add(1);
     instanceId_ = ((uint64_t)GetCurrentProcessId() << 32) | (g_instanceCounter.fetch_add(1) + 1);
     params_ = defaultVoiceParams();
+    apoLog(L"GibApo created (instance %llu, %ls)", (unsigned long long)instanceId_, outer ? L"aggregated" : L"standalone");
 }
 
 GibApo::~GibApo() { g_dllObjects.fetch_sub(1); }
 
 // ---------------------------------------------------------------- IUnknown
 
-STDMETHODIMP GibApo::QueryInterface(REFIID riid, void** ppv) {
+STDMETHODIMP GibApo::QueryInterface(REFIID riid, void** ppv) { return outer_->QueryInterface(riid, ppv); }
+STDMETHODIMP_(ULONG) GibApo::AddRef() { return outer_->AddRef(); }
+STDMETHODIMP_(ULONG) GibApo::Release() { return outer_->Release(); }
+
+HRESULT STDMETHODCALLTYPE GibApo::NonDelegatingQueryInterface(REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;
-    if (riid == __uuidof(IUnknown) || riid == __uuidof(IAudioProcessingObject))
+    if (riid == __uuidof(IUnknown))
+        *ppv = static_cast<INonDelegatingUnknown*>(this);
+    else if (riid == __uuidof(IAudioProcessingObject))
         *ppv = static_cast<IAudioProcessingObject*>(this);
     else if (riid == __uuidof(IAudioProcessingObjectRT))
         *ppv = static_cast<IAudioProcessingObjectRT*>(this);
@@ -117,16 +157,22 @@ STDMETHODIMP GibApo::QueryInterface(REFIID riid, void** ppv) {
     else if (riid == __uuidof(IAudioSystemEffects) || riid == __uuidof(IAudioSystemEffects2))
         *ppv = static_cast<IAudioSystemEffects2*>(this);
     else {
+        static std::atomic<int> logged{0};   // probing for optional interfaces is normal: log a few
+        if (logged.fetch_add(1) < 32) {
+            wchar_t iid[64];
+            StringFromGUID2(riid, iid, 64);
+            apoLog(L"QueryInterface: no %ls", iid);
+        }
         *ppv = nullptr;
         return E_NOINTERFACE;
     }
-    AddRef();
+    static_cast<IUnknown*>(*ppv)->AddRef();
     return S_OK;
 }
 
-STDMETHODIMP_(ULONG) GibApo::AddRef() { return ref_.fetch_add(1) + 1; }
+ULONG STDMETHODCALLTYPE GibApo::NonDelegatingAddRef() { return ref_.fetch_add(1) + 1; }
 
-STDMETHODIMP_(ULONG) GibApo::Release() {
+ULONG STDMETHODCALLTYPE GibApo::NonDelegatingRelease() {
     const ULONG r = ref_.fetch_sub(1) - 1;
     if (r == 0) delete this;
     return r;
@@ -179,8 +225,12 @@ STDMETHODIMP GibApo::Initialize(UINT32 cbDataSize, BYTE* pbyData) {
         discoveryOnly_ = reinterpret_cast<const APOInitSystemEffects2*>(pbyData)->InitializeForDiscoveryOnly != FALSE;
     if (endpoint_.empty()) endpoint_ = L"{00000000-0000-0000-0000-000000000000}";   // test hosts
 
+    apoLog(L"Initialize cb=%u endpoint=%ls discovery=%d", cbDataSize, endpoint_.c_str(), discoveryOnly_ ? 1 : 0);
     if (!discoveryOnly_) {
-        if (section_.create(endpoint_)) {
+        const bool ok = section_.create(endpoint_);
+        apoLog(L"  shared section %ls: %ls (err %lu)", section_.name().c_str(), ok ? (section_.created() ? L"created" : L"opened") : L"FAILED",
+               ok ? 0ul : GetLastError());
+        if (ok) {
             uint32_t seq = 0;
             section_.state()->params.readIfChanged(params_, seq);
         } else {
@@ -196,6 +246,8 @@ HRESULT GibApo::checkFormat(IAudioMediaType* opposite, IAudioMediaType* requeste
     *supported = nullptr;
     UNCOMPRESSEDAUDIOFORMAT req{};
     if (FAILED(requested->GetUncompressedAudioFormat(&req))) return APOERR_FORMAT_NOT_SUPPORTED;
+    apoLog(L"format query: %u ch %u/%u bit %.0f Hz float=%d", req.dwSamplesPerFrame, req.dwValidBitsPerSample,
+           req.dwBytesPerSampleContainer * 8, req.fFramesPerSecond, isFloat32(req) ? 1 : 0);
 
     UNCOMPRESSEDAUDIOFORMAT want = req;
     if (opposite) {   // input and output must match exactly
@@ -249,8 +301,11 @@ STDMETHODIMP GibApo::LockForProcess(UINT32 nIn, APO_CONNECTION_DESCRIPTOR** in, 
         FAILED(out[0]->pFormat->GetUncompressedAudioFormat(&fo)))
         return APOERR_INVALID_CONNECTION_FORMAT;
     if (!isFloat32(fi) || !isFloat32(fo) || fi.dwSamplesPerFrame != fo.dwSamplesPerFrame ||
-        fi.fFramesPerSecond != fo.fFramesPerSecond)
+        fi.fFramesPerSecond != fo.fFramesPerSecond) {
+        apoLog(L"LockForProcess rejected: in %u ch %u bit %.0f Hz, out %u ch %u bit %.0f Hz", fi.dwSamplesPerFrame,
+               fi.dwValidBitsPerSample, fi.fFramesPerSecond, fo.dwSamplesPerFrame, fo.dwValidBitsPerSample, fo.fFramesPerSecond);
         return APOERR_INVALID_CONNECTION_FORMAT;
+    }
 
     channels_ = fi.dwSamplesPerFrame;
     fs_ = fi.fFramesPerSecond;
@@ -265,6 +320,7 @@ STDMETHODIMP GibApo::LockForProcess(UINT32 nIn, APO_CONNECTION_DESCRIPTOR** in, 
     }
     chain_.setParams(params_);
     locked_ = true;
+    apoLog(L"LockForProcess %u ch, %.0f Hz, max %u frames", channels_, fs_, maxFrames_);
     return S_OK;
 }
 
