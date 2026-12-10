@@ -233,8 +233,26 @@ bool App::selfTest(const std::wstring& logPath) {
         base_ = prev_ = current();
         // Play the audio thread's part: publish a result for the pending request.
         learnPending_ = shared_->learnRequest.load() + 1000;   // an id the running engine will never answer
+        learnT0_ = time_;
         pollLearn();
         check(p.denoise.learned == 0, "nothing happens while the capture is still running");
+        {   // the engine changes (APO section recreated after an audio restart): the request moves along
+            SharedState* was = shared_;
+            auto other = std::make_unique<SharedState>();
+            const uint32_t before = other->learnRequest.load();
+            useShared(other.get());
+            check(learning() && other->learnRequest.load() == before + 1 && learnPending_ == before + 1,
+                  "a pending capture is asked again of the new engine after a reconnect");
+            useShared(was);
+            const double t = time_;
+            time_ = learnT0_ + 11.0;
+            pollLearn();
+            check(!learning() && learnFailed_, "a capture nobody answers gives up after 10 s instead of listening forever");
+            time_ = t;
+            learnFailed_ = false;
+            learnPending_ = shared_->learnRequest.load() + 1000;
+            learnT0_ = time_;
+        }
         for (int b = 0; b < kDenoiseBands; ++b) shared_->tel.learnedFloorDb[b].store(-70.0f + (float)b);
         shared_->tel.learnDone.store(learnPending_);
         pollLearn();

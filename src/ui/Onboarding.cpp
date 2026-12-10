@@ -661,6 +661,8 @@ void App::onboardingModal() {
         ImGui::TextUnformatted("Measure your room");
         ImGui::PopFont();
         if (obQuietState_ == 0) {
+            if (learnFailed_)
+                wrapText(col::closed, "That didn't work: no audio came from the mic. Check it's plugged in (and not muted), then try again.");
             wrapText(col::textDim, "Click, then stay quiet for a few seconds (keep your usual background noise: fans, PC, AC).");
             ImGui::Dummy(ImVec2(0, 4.0f * s));
             if (TextButton("Measure (stay quiet)", Icon::Learn, nullptr, 220.0f * s, true)) {
@@ -668,6 +670,8 @@ void App::onboardingModal() {
                 obQuietT0_ = time_;
                 startLearn();
             }
+        } else if (obQuietState_ == 1 && learnFailed_) {   // timed out: back to the button, with a reason
+            obQuietState_ = 0;
         } else if (obQuietState_ == 1) {
             const float prog = learning() ? learnProgress() : 1.0f;
             wrapText(col::text, "Shh... measuring.");

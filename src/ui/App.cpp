@@ -214,6 +214,12 @@ void App::useShared(SharedState* s) {
     shared_ = s;
     histFrom_ = s->history.written.load(std::memory_order_relaxed);
     s->params.write(p);
+    // A noise capture asked of the previous engine (e.g. the APO's section before Windows
+    // audio restarted, or the wait placeholder) would never be answered: ask this one.
+    if (learnPending_) {
+        learnPending_ = s->learnRequest.fetch_add(1) + 1;
+        learnT0_ = time_;
+    }
 }
 
 void App::pushMonitorParams() {
@@ -901,11 +907,25 @@ void App::refreshPresetState() {
 void App::startLearn() {
     if (learnPending_) return;
     learnPending_ = shared_->learnRequest.fetch_add(1) + 1;
+    learnT0_ = time_;
+    learnFailed_ = false;
 }
 
 // A finished noise capture becomes the new profile (works even if the Denoise view isn't showing).
 void App::pollLearn() {
-    if (!learnPending_ || shared_->tel.learnDone.load(std::memory_order_acquire) != learnPending_) return;
+    if (!learnPending_) return;
+    if (shared_->tel.learnDone.load(std::memory_order_acquire) != learnPending_) {
+        // A capture takes 4 s once audio flows. Nothing after 10 s: no engine is processing
+        // this mic (not connected, mic unplugged, audio service restarting). Give up instead
+        // of "listening" forever; the button works again.
+        if (time_ - learnT0_ > 10.0) {
+            learnPending_ = 0;
+            learnFailed_ = true;
+            notify("Couldn't measure the room: no audio reached gibAudio from the mic. Check that the mic is "
+                   "connected and working, then try again.", 8.0);
+        }
+        return;
+    }
     beginAction();
     for (int b = 0; b < kDenoiseBands; ++b) p.denoise.floorDb[b] = shared_->tel.learnedFloorDb[b].load(std::memory_order_relaxed);
     p.denoise.learned = 1;

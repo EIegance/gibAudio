@@ -188,6 +188,8 @@ private:
     std::vector<float> scopeBuf_ = std::vector<float>(Spectrum::N);
     float inHoldT_ = 0, outHoldT_ = 0, rawHoldT_[2] = {0, 0};
     uint32_t learnPending_ = 0;
+    double learnT0_ = 0.0;      // when the pending request was (re)sent
+    bool learnFailed_ = false;  // the last request timed out (no audio reached the engine)
 
     // undo
     UndoHistory history_;
