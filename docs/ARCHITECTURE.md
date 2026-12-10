@@ -68,24 +68,34 @@ The same `VoiceChain` runs in several hosts:
 | Host | Status | How apps get the processed mic | Added latency |
 |---|---|---|---|
 | Standalone WASAPI (`GibAudio.exe`) | **now** | Send output to a virtual input (Voicemeeter VAIO / VB-Cable); apps pick that device | capture period + render buffer (~10–20 ms) |
-| APO (`GibAudioApo.dll`) | next | Installed on the mic endpoint like Equalizer APO; every app sees the processed mic directly | ~0 (runs inside the audio engine's own buffer) |
+| APO (`GibAudioApo.dll`) | **now** | Installed on the mic endpoint like Equalizer APO; every app sees the processed mic directly | ~0 (runs inside the audio engine's own buffer) |
 | Voicemeeter insert | optional | Voicemeeter Remote API audio callback on an input strip | ~0 beyond Voicemeeter's buffer |
 
-### APO plan
+### APO (`src/apo`)
 
-- COM DLL implementing `IAudioProcessingObject`, `IAudioProcessingObjectRT`,
-  `IAudioProcessingObjectConfiguration`, `IAudioSystemEffects2`.
-- Registered as an SFX (and MFX for the communications path) on the capture
-  endpoint's `FxProperties`, wrapping the original driver APO GUIDs so they still run
-  (the same approach Equalizer APO uses).
-- Runs in `audiodg.exe` (LocalService, session 0). It creates the shared-memory
-  section (`Global\GibAudio.<endpoint>`) with a DACL that lets the UI open it.
-  The UI writes params into the seqlock block; the APO reads them at the start of
-  each period. Params are also persisted to a config file under ProgramData so the
-  APO starts correctly before the UI ever runs.
-- An installer/configurator (elevated) picks endpoints and restarts the audio service.
-- Caveat: apps that open the mic in **exclusive** or **raw** mode bypass SFX APOs.
-  Most voice apps use shared mode.
+- `GibApo` is a COM object implementing `IAudioProcessingObject`, `IAudioProcessingObjectRT`,
+  `IAudioProcessingObjectConfiguration` and `IAudioSystemEffects2`. It accepts 32-bit float
+  at any rate/channel count (input = output format), processes in place, and writes the
+  mono voice to every channel (so the M-Track's "left-only stereo" becomes dual-mono).
+- Installed by `GibAudioApoSetup.exe` (elevated) into the capture endpoint's `FxProperties`.
+  The default slot is **EFX** (endpoint effect: one instance per endpoint, no matter how
+  many apps record). SFX/MFX are optional. It backs up the previous values and restarts
+  `Audiosrv`. The DLL is copied to `%ProgramFiles%\GibAudio` because `audiodg.exe` runs as
+  LocalService and can't read user drives.
+- UI link: the APO creates the named section `Global\GibAudio.<endpoint-guid>`
+  (`Local\` when it lacks `SeCreateGlobalPrivilege`, e.g. in tests) that holds the whole
+  `SharedState`, with a DACL letting authenticated users map it. The UI opens it, writes
+  params through the seqlock and reads telemetry. If several instances run (SFX mode),
+  one "owner" publishes telemetry and handles noise learning, and another takes over
+  if the owner goes quiet for 0.5 s.
+- Persistence: the UI saves `%ProgramData%\GibAudio\endpoints\<guid>.ini`; the APO loads it
+  when it creates a fresh section, so the mic is processed from boot without the UI.
+- `APOProcess` is real-time safe: no allocation, no locks. Silent buffers stay silent
+  (flag passthrough) while the chain is idle.
+- `tests/apo_host_test.cpp` drives the DLL exactly like the audio engine does, with no
+  install needed.
+- Caveat: apps that open the mic in **exclusive** mode, or through kernel streaming
+  (e.g. Voicemeeter's KS driver type), bypass APOs. Use WDM/MME in Voicemeeter.
 
 ## Threading and data flow
 

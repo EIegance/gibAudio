@@ -43,9 +43,21 @@ add_library(gibdsp STATIC
   src/dsp/Oversampler.cpp
   src/dsp/Saturator.cpp
   src/dsp/VoiceChain.cpp
-  src/engine/ParamsIO.cpp)
+  src/engine/ParamsIO.cpp
+  src/engine/SharedSection.cpp)
 target_include_directories(gibdsp PUBLIC src)
-target_link_libraries(gibdsp PUBLIC gib_warnings)
+target_link_libraries(gibdsp PUBLIC gib_warnings advapi32 shell32 ole32)
+
+# ---------------------------------------------------------------- APO (loaded by audiodg.exe)
+add_library(GibAudioApo SHARED
+  src/apo/GibApo.cpp
+  src/apo/Dll.cpp
+  src/apo/GibAudioApo.def)
+target_link_libraries(GibAudioApo PRIVATE gibdsp propsys)
+
+add_executable(apo_host_test tests/apo_host_test.cpp)
+target_link_libraries(apo_host_test PRIVATE gibdsp ole32)
+add_dependencies(apo_host_test GibAudioApo)
 
 # ---------------------------------------------------------------- app
 option(GIB_BUILD_APP "Build the GibAudio app (UI + WASAPI host)" ON)

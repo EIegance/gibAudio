@@ -8,12 +8,14 @@
 - [x] WASAPI standalone host (low-latency shared mode, MMCSS), output to any device (Voicemeeter VAIO / VB-Cable)
 - [x] ImGui UI: gate scope with draggable thresholds, EQ with live spectrum + draggable nodes,
       compressor transfer curve + GR history, Color band view with per-band CPU readout
-- [ ] Presets (save/load/share), A/B compare
+- [x] Factory presets (chain + per-module teaching presets), user presets
+- [x] Upward leveler in the compressor, learned-profile denoiser
+- [ ] A/B compare
 - [ ] Tray icon, start with Windows, start minimized
 
 ## Phase 2: APO (direct mic hook)
-- [ ] `GibAudioApo.dll` (SFX/MFX) running the same VoiceChain inside audiodg
-- [ ] Cross-process SharedState in a Global file mapping + config file under ProgramData
+- [x] `GibAudioApo.dll` (EFX/SFX/MFX) running the same VoiceChain inside audiodg
+- [x] Cross-process SharedState in a Global section + config file under ProgramData
 - [ ] Elevated configurator: pick endpoints, install/uninstall, restart the audio service
 - [ ] Coexistence with Equalizer APO (don't install on the same endpoint, or chain it)
 
