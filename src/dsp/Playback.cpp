@@ -184,9 +184,16 @@ bool parseBand(const std::string& line, PbBand& b) {
     return true;
 }
 
-std::string serializePlayback(const PlaybackParams& p) {
+std::string serializePlayback(const PlaybackParams& p, int sections) {
     std::string s;
     auto kv = [&](const std::string& k, const std::string& v) { s += k + " = " + v + "\n"; };
+    if (sections & kPbModeLayer) {
+        kv("pbm.on", std::to_string(p.mode.enabled));
+        kv("pbm.gain", num(p.mode.gainDb));
+        kv("pbm.bands", std::to_string(p.mode.numBands));
+        for (int i = 0; i < p.mode.numBands && i < kPbModeBands; ++i) kv("pbm.band" + std::to_string(i + 1), formatBand(p.mode.bands[i]));
+    }
+    if (!(sections & kPbBase)) return s;
     kv("pb.on", std::to_string(p.enabled));
     kv("pb.preamp", num(p.preampDb));
     for (int c = 0; c < kPbMaxCh; ++c)
@@ -241,26 +248,31 @@ bool deserializePlayback(const std::string& text, PlaybackParams& p, std::string
         const std::string k = std::string("pb.trim.") + kChNames[c];
         if (!getF(k.c_str(), p.channelGainDb[c], -60, 30)) return fail("bad " + k);
     }
-    int maxBand = 0;
-    for (int i = 1; i <= kPbBands; ++i)
-        if (kv.count("pb.band" + std::to_string(i))) maxBand = i;
-    const bool hasCount = kv.count("pb.bands") != 0;
-    if (maxBand || hasCount) {
+    // a band list: <prefix>bands = N and <prefix>band1.. (either may be missing)
+    auto bandList = [&](const std::string& prefix, PbBand* bands, int32_t& count, int cap) {
+        int maxBand = 0;
+        for (int i = 1; i <= cap; ++i)
+            if (kv.count(prefix + "band" + std::to_string(i))) maxBand = i;
+        const bool hasCount = kv.count(prefix + "bands") != 0;
+        if (!maxBand && !hasCount) return true;
         int n = maxBand;
         if (hasCount) {
             float x;
-            if (!toFloat(kv["pb.bands"], x)) return fail("bad pb.bands");
-            n = std::clamp((int)x, maxBand, kPbBands);
+            if (!toFloat(kv[prefix + "bands"], x)) return fail("bad " + prefix + "bands");
+            n = std::clamp((int)x, maxBand, cap);
         }
-        p.numBands = n;
-        for (int i = 0; i < kPbBands; ++i) p.bands[i] = PbBand{};
+        count = n;
+        for (int i = 0; i < cap; ++i) bands[i] = PbBand{};
         for (int i = 1; i <= maxBand; ++i) {
-            const auto it = kv.find("pb.band" + std::to_string(i));
+            const auto it = kv.find(prefix + "band" + std::to_string(i));
             if (it == kv.end()) continue;
-            if (!parseBand(it->second, p.bands[i - 1])) return fail("bad pb.band" + std::to_string(i) + ": " + it->second);
+            if (!parseBand(it->second, bands[i - 1])) return fail("bad " + prefix + "band" + std::to_string(i) + ": " + it->second);
         }
-    }
-    return true;
+        return true;
+    };
+    if (!bandList("pb.", p.bands, p.numBands, kPbBands)) return false;
+    if (!getI("pbm.on", p.mode.enabled) || !getF("pbm.gain", p.mode.gainDb, -30, 30)) return fail("bad pbm.* value");
+    return bandList("pbm.", p.mode.bands, p.mode.numBands, kPbModeBands);
 }
 
 // ---------------------------------------------------------------- processing
@@ -280,26 +292,43 @@ void PlaybackChain::reset() {
 
 void PlaybackChain::setParams(const PlaybackParams& p) {
     p_ = p;
+    // Active bands: the base first, then the mode layer. Base slots don't move when the
+    // mode switches, so the base keeps its filter state (no click).
     numActive_ = 0;
-    for (int i = 0; i < std::min(p.numBands, kPbBands); ++i) {
-        const PbBand& b = p.bands[i];
-        if (!b.on) continue;
-        const BiquadCoeffs c = pbBandCoeffs(b, fs_);
-        bandIdx_[numActive_] = i;
-        for (int ch = 0; ch < kPbMaxCh; ++ch) bq_[numActive_][ch].c = c;
-        ++numActive_;
-    }
-    for (int c = 0; c < kPbMaxCh; ++c) gain_[c] = dbToLin(p.preampDb + p.channelGainDb[c]);
+    auto add = [&](const PbBand* bands, int n, int cap) {
+        for (int i = 0; i < std::min(n, cap); ++i) {
+            const PbBand& b = bands[i];
+            if (!b.on) continue;
+            const BiquadCoeffs c = pbBandCoeffs(b, fs_);
+            bandMask_[numActive_] = b.channelMask;
+            for (int ch = 0; ch < kPbMaxCh; ++ch) bq_[numActive_][ch].c = c;
+            ++numActive_;
+        }
+    };
+    add(p.bands, p.numBands, kPbBands);
+    if (p.mode.enabled) add(p.mode.bands, p.mode.numBands, kPbModeBands);
+    const float modeGain = p.mode.enabled ? p.mode.gainDb : 0.0f;
+    for (int c = 0; c < kPbMaxCh; ++c) gain_[c] = dbToLin(p.preampDb + modeGain + p.channelGainDb[c]);
     ceiling_ = dbToLin(std::min(0.0f, p.ceilingDb));
     guardRel_ = (float)std::exp(-1.0 / (0.120 * fs_));   // 120 ms recovery
 }
 
-float PlaybackChain::responseDb(const PlaybackParams& p, double fs, double f, int channel) {
-    double db = p.preampDb + (channel >= 0 && channel < kPbMaxCh ? p.channelGainDb[channel] : 0.0f);
-    for (int i = 0; i < std::min(p.numBands, kPbBands); ++i) {
-        const PbBand& b = p.bands[i];
-        if (!b.on || (b.channelMask && channel >= 0 && !(b.channelMask & (1 << channel)))) continue;
-        db += design::magnitudeDb(pbBandCoeffs(b, fs), fs, f);
+float PlaybackChain::responseDb(const PlaybackParams& p, double fs, double f, int channel, int sections) {
+    double db = 0.0;
+    auto bands = [&](const PbBand* list, int n, int cap) {
+        for (int i = 0; i < std::min(n, cap); ++i) {
+            const PbBand& b = list[i];
+            if (!b.on || (b.channelMask && channel >= 0 && !(b.channelMask & (1 << channel)))) continue;
+            db += design::magnitudeDb(pbBandCoeffs(b, fs), fs, f);
+        }
+    };
+    if (sections & kPbBase) {
+        db += p.preampDb + (channel >= 0 && channel < kPbMaxCh ? p.channelGainDb[channel] : 0.0f);
+        bands(p.bands, p.numBands, kPbBands);
+    }
+    if ((sections & kPbModeLayer) && p.mode.enabled) {
+        db += p.mode.gainDb;
+        bands(p.mode.bands, p.mode.numBands, kPbModeBands);
     }
     return (float)db;
 }
@@ -336,7 +365,7 @@ void PlaybackChain::process(float* x, int frames) {
         if (g != 1.0f)
             for (int i = 0; i < frames; ++i) x[i * C + c] *= g;
         for (int k = 0; k < numActive_; ++k) {
-            const int mask = p_.bands[bandIdx_[k]].channelMask;
+            const int mask = bandMask_[k];
             if (mask && !(mask & (1 << c))) continue;
             Biquad& b = bq_[k][c];
             for (int i = 0; i < frames; ++i) x[i * C + c] = (float)b.process(x[i * C + c]);

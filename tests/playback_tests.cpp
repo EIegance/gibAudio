@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <random>
 #include <sstream>
@@ -587,6 +588,82 @@ static void testPresetFile() {
     EqImportResult r;
     importPeace(readText(fixture("ia500.peace")), r);
     CHECK(serializePlayback(p) == serializePlayback(r.params), "preset differs from the import");
+
+    // factory modes: each one loads, is a mode layer only, and leaves headroom for its boosts
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(std::string(GIB_SOURCE_DIR) + "/presets/playback-modes")) {
+        const std::string name = e.path().filename().string(), t = readText(e.path().string());
+        PlaybackParams q = defaultPlaybackParams();
+        CHECK(deserializePlayback(t, q, &err), "%s: %s", name.c_str(), err.c_str());
+        CHECK(q.mode.enabled && q.mode.numBands > 0 && q.numBands == 0 && t.find("pb.") == std::string::npos, "%s: must be a mode layer only", name.c_str());
+        CHECK(t.find("preset.name = ") != std::string::npos && t.find("preset.order = ") != std::string::npos, "%s: header", name.c_str());
+        float peak = -100.0f;
+        for (double f = 20.0; f < 20000.0; f *= 1.05) peak = std::max(peak, PlaybackChain::responseDb(q, 48000, f, 0, kPbModeLayer));
+        CHECK(peak < 1.5f, "%s: mode boosts %.1f dB above unity (lower pbm.gain)", name.c_str(), peak);
+        ++n;
+    }
+    CHECK(n >= 6, "only %d factory modes", n);
+}
+
+// ---- the mode layer (gaming, music, ...) on top of a base EQ
+static void testModeLayer() {
+    std::printf("mode layer on top of the base\n");
+    EqImportResult ia;
+    std::string err;
+    CHECK(importPeace(readText(fixture("ia500.peace")), ia, &err), "peace: %s", err.c_str());
+    PlaybackParams p = ia.params;
+    PbMode m;
+    m.enabled = 1;
+    m.gainDb = -2.0f;
+    m.numBands = 2;
+    m.bands[0].on = 1, m.bands[0].type = (int32_t)PbType::Peak, m.bands[0].freqHz = 3000.0f, m.bands[0].gainDb = 4.0f, m.bands[0].q = 1.0f;
+    m.bands[1].on = 1, m.bands[1].type = (int32_t)PbType::LowShelf, m.bands[1].freqHz = 80.0f, m.bands[1].gainDb = -3.0f, m.bands[1].q = 0.707f;
+    p.mode = m;
+
+    // response = base + mode, and the mode vanishes when it's off
+    for (const double f : {50.0, 300.0, 3000.0, 9000.0}) {
+        const float all = PlaybackChain::responseDb(p, 48000, f, 0), base = PlaybackChain::responseDb(p, 48000, f, 0, kPbBase),
+                    mode = PlaybackChain::responseDb(p, 48000, f, 0, kPbModeLayer);
+        CHECK(near(all, base + mode, 1e-3), "%.0f Hz: total %.3f != base %.3f + mode %.3f", f, all, base, mode);
+        PlaybackParams off = p;
+        off.mode.enabled = 0;
+        CHECK(near(PlaybackChain::responseDb(off, 48000, f, 0), base, 1e-4), "%.0f Hz: mode off should leave the base", f);
+    }
+    // text: sections, round trip, and loading one part leaves the other alone
+    const std::string baseText = serializePlayback(p, kPbBase), modeText = serializePlayback(p, kPbModeLayer);
+    CHECK(baseText.find("pbm.") == std::string::npos && modeText.find("pb.band") == std::string::npos, "sections must not mix");
+    PlaybackParams q = defaultPlaybackParams();
+    CHECK(deserializePlayback(serializePlayback(p), q, &err), "round trip: %s", err.c_str());
+    CHECK(serializePlayback(q) == serializePlayback(p), "round trip differs");
+    PlaybackParams r = p;
+    r.mode = PbMode{};
+    CHECK(deserializePlayback(modeText, r, &err) && serializePlayback(r) == serializePlayback(p), "loading a mode keeps the base");
+    PlaybackParams t = defaultPlaybackParams();
+    t.mode = m;
+    CHECK(deserializePlayback(baseText, t, &err) && serializePlayback(t) == serializePlayback(p), "loading a base keeps the mode");
+
+    // switching the mode keeps the base filters' state: a unity (0 dB) mode band leaves the
+    // stream continuous, sample for sample
+    PlaybackParams u = ia.params;
+    u.mode.numBands = 1;
+    u.mode.bands[0].on = 1, u.mode.bands[0].type = (int32_t)PbType::Peak, u.mode.bands[0].freqHz = 1000.0f, u.mode.bands[0].gainDb = 0.0f, u.mode.bands[0].q = 1.0f;
+    PlaybackChain a, b;
+    a.prepare(48000, 2), b.prepare(48000, 2);
+    a.setParams(u), b.setParams(u);
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> d(-0.4f, 0.4f);
+    std::vector<float> x(9600), y;
+    for (auto& v : x) v = d(rng);
+    y = x;
+    runChain(a, x, 480);   // a: mode off all the way
+    for (int i = 0; i < 9600; i += 480) {   // b: mode toggles every block
+        u.mode.enabled = (i / 480) & 1;
+        b.setParams(u);
+        b.process(y.data() + i, 240);
+    }
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < x.size(); ++i) maxDiff = std::max(maxDiff, std::fabs(x[i] - y[i]));
+    CHECK(maxDiff < 1e-4f, "toggling the mode disturbed the base (max diff %g)", maxDiff);
 }
 
 // ---- latency: the playback EQ must add nothing. In place, sample by sample, no lookahead.
@@ -688,6 +765,7 @@ int main(int argc, char** argv) {
     testSineThroughPeak();
     testVsMeasuredEapo();
     testPresetFile();
+    testModeLayer();
     testLatency();
     std::printf(g_fail ? "\n%d FAILURE(S)\n" : "\nall tests passed\n", g_fail);
     return g_fail;

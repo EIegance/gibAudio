@@ -147,6 +147,8 @@ std::string describeChange(const EditState& a, const EditState& b) {
             }
         if (m != 1) return "Playback EQ: " + std::to_string(std::max(m, 1)) + " changes";
         if (key.rfind("pb.band", 0) == 0) return "Playback band " + key.substr(7);
+        if (key.rfind("pbm.band", 0) == 0) return "Mode band " + key.substr(8);
+        if (key.rfind("pbm.", 0) == 0) return "Playback mode";
         return "Playback " + key.substr(3);
     }
     if (n == 0) return "Preset selection";
@@ -585,6 +587,14 @@ void App::init(const Options& o) {
         if (deserializePlayback(pbPresets_[0].text, q)) pb = q, pbPresetName_ = pbPresets_[0].name;
         pbBand = 1;
     }
+    if (opt_.debugOpen == "playback-mode" && !pbPresets_.empty() && !pbModes_.empty()) {   // screenshots: base + first mode
+        PlaybackParams q = defaultPlaybackParams();
+        if (deserializePlayback(pbPresets_[0].text, q)) pb = q, pbPresetName_ = pbPresets_[0].name;
+        PlaybackParams m = pb;
+        if (deserializePlayback(pbModes_[0].text, m)) pb.mode = m.mode, pbModeName_ = pbModes_[0].name;
+        pbLayer = 1;
+        pbBand = 3;
+    }
     pbSaved_ = pb;
     if (o.style >= 0) setUiStyle(o.style);
     if (!o.overrides.empty()) deserializeParams(o.overrides, p);
@@ -656,6 +666,7 @@ void App::load() {
     deserializePlayback(text, pb);
     if (auto it = kv.find("pb.preset"); it != kv.end()) pbPresetName_ = it->second;
     if (auto it = kv.find("pb.preset.user"); it != kv.end()) pbPresetUser_ = it->second == "1";
+    if (auto it = kv.find("pb.modepreset"); it != kv.end()) pbModeName_ = it->second;
     if (auto it = kv.find("pb.device"); it != kv.end() && !it->second.empty()) pbSelectDevice(wide(it->second));
     for (int c = 0; c < kNumPresetCats; ++c) {
         const std::string key = std::string("ui.preset.") + presetCatName(c);
@@ -694,6 +705,7 @@ void App::save() {
     f << "pb.device = " << utf8(pbGuid_) << "\n";
     f << "pb.preset = " << pbPresetName_ << "\n";
     f << "pb.preset.user = " << (pbPresetUser_ ? 1 : 0) << "\n";
+    f << "pb.modepreset = " << pbModeName_ << "\n";
     f << serializePlayback(pb);
     f << "[voice]\n" << serializeParams(p);
     dirty_ = false;

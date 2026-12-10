@@ -20,6 +20,7 @@ namespace gib::ui {
 
 class App;
 void playbackPage(App& a, const ImRect& area);   // PlaybackView.cpp
+void modeBarUi(App& a, struct ImDrawList* dl, const ImRect& bar);
 
 class App {
 public:
@@ -92,6 +93,7 @@ public:
     PlaybackParams pb = defaultPlaybackParams();
     int page = 0;                   // 0 = mic chain, 1 = playback EQ
     int pbBand = 0;
+    int pbLayer = 0;                // playback page edits 0 = the base, 1 = the mode layer
 
     // Denoise noise-profile capture (the result is copied into p by frame()).
     void startLearn();
@@ -239,6 +241,7 @@ private:
 
     // ---- playback EQ (PlaybackView.cpp)
     friend void playbackPage(App& a, const ImRect& area);
+    friend void modeBarUi(App& a, struct ImDrawList* dl, const ImRect& bar);
     struct PbPreset {
         std::string name, description, text;
         std::wstring path;
@@ -254,6 +257,9 @@ private:
     std::wstring pbGuid_;                                  // selected output device ("" = none)
     double pbScanT_ = -1e9, pbRetryT_ = 0.0;
     std::vector<PbPreset> pbPresets_;
+    std::vector<PbPreset> pbModes_;                        // mode layer presets (Gaming, Music, ...)
+    std::string pbModeName_;
+    void pbApplyMode(const PbPreset* mode);                // nullptr = mode off
     std::string pbPresetName_;
     bool pbPresetUser_ = false;
     char pbSaveName_[64] = "";

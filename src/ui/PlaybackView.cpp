@@ -55,10 +55,10 @@ std::wstring exeDir() {
     return n ? fs::path(std::wstring(buf, n)).parent_path().wstring() : std::wstring();
 }
 
-std::wstring userPresetDir() {
+std::wstring userPresetDir(const wchar_t* sub = L"playback") {
     PWSTR base = nullptr;
     std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) dir = std::wstring(base) + L"\\gibAudio\\presets\\playback";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) dir = std::wstring(base) + L"\\gibAudio\\presets\\" + sub;
     CoTaskMemFree(base);
     return dir;
 }
@@ -108,6 +108,8 @@ void sectionTitle(ImDrawList* dl, ImVec2 pos, const char* text) {
 
 void App::pbScanPresets() {
     pbPresets_.clear();
+    pbModes_.clear();
+    std::vector<PbPreset>* into = &pbPresets_;
     auto scan = [&](const std::wstring& dir, bool user) {
         std::error_code ec;
         if (dir.empty() || !fs::is_directory(dir, ec)) return;
@@ -121,15 +123,47 @@ void App::pbScanPresets() {
             auto it = kv.find("preset.name");
             pr.name = it != kv.end() && !it->second.empty() ? it->second : toUtf8(e.path().stem().wstring());
             if (auto d = kv.find("preset.description"); d != kv.end()) pr.description = d->second;
-            pbPresets_.push_back(std::move(pr));
+            into->push_back(std::move(pr));
         }
     };
     scan(exeDir() + L"\\presets\\playback", false);
     scan(userPresetDir(), true);
-    std::sort(pbPresets_.begin(), pbPresets_.end(), [](const PbPreset& a, const PbPreset& b) {
-        if (a.user != b.user) return !a.user;
-        return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
-    });
+    into = &pbModes_;
+    scan(exeDir() + L"\\presets\\playback-modes", false);
+    scan(userPresetDir(L"playback-modes"), true);
+    for (auto* list : {&pbPresets_, &pbModes_})
+        std::sort(list->begin(), list->end(), [](const PbPreset& a, const PbPreset& b) {
+            if (a.user != b.user) return !a.user;
+            const auto order = [](const PbPreset& p) {   // factory modes: "order = n" sorts them
+                const auto kv = parseKeyValues(p.text);
+                const auto it = kv.find("preset.order");
+                return it != kv.end() ? std::atoi(it->second.c_str()) : 1000;
+            };
+            const int oa = order(a), ob = order(b);
+            if (oa != ob) return oa < ob;
+            return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
+        });
+}
+
+void App::pbApplyMode(const PbPreset* m) {
+    beginAction();
+    if (!m) {
+        pb.mode.enabled = 0;
+    } else {
+        PlaybackParams q = pb;
+        q.mode = PbMode{};
+        std::string err;
+        if (!deserializePlayback(m->text, q, &err)) {
+            notify("Mode " + m->name + ": " + err);
+            endAction(nullptr);
+            return;
+        }
+        pb.mode = q.mode;
+        pb.mode.enabled = 1;
+        pbModeName_ = m->name;
+    }
+    pbBand = 0;
+    endAction(m ? ("Mode: " + m->name).c_str() : "Mode off");
 }
 
 void App::pbSelectDevice(const std::wstring& guid) {
@@ -160,8 +194,10 @@ void App::pbSelectDevice(const std::wstring& guid) {
 void App::pbApply(const PlaybackParams& q, const std::string& presetName, bool user, const char* label) {
     beginAction();
     const int32_t keepEnabled = pb.enabled;
+    const PbMode keepMode = pb.mode;   // base presets/imports never touch the mode layer
     pb = q;
     pb.enabled = keepEnabled;
+    pb.mode = keepMode;
     pbPresetName_ = presetName;
     pbPresetUser_ = user;
     pbBand = 0;
@@ -232,6 +268,89 @@ void App::pbTick() {
 // ====================================================================================
 // THE PAGE
 // ====================================================================================
+
+// MODE bar: the layer on top of the base (Off, Gaming, Music, ...) and which layer to edit.
+void modeBarUi(App& a, ImDrawList* dl, const ImRect& bar) {
+    const float s = S();
+    PlaybackParams& pb = a.pb;
+    const ImRect r = Panel(dl, bar, "MODE  ·  ON TOP OF YOUR BASE EQ");
+    ImGui::PushID("modebar");
+    float x = r.Min.x;
+    const float h = ImGui::GetFrameHeight();
+    // right side first: EDIT BASE | MODE, save
+    const float segW = std::floor(150.0f * s), saveW = h;
+    const float rx = r.Max.x - segW - saveW - 6.0f * s;
+    auto chip = [&](const char* label, bool sel, const char* tip) {
+        ImGui::PushFont(fontSmallBold());
+        const float w = ImGui::CalcTextSize(label).x + 22.0f * s;
+        ImGui::PopFont();
+        if (x + w > rx - 60.0f * s) return false;   // out of room (the rest stay in the menu)
+        const ImVec2 p0(x, r.Min.y);
+        ImGui::SetCursorScreenPos(p0);
+        const bool clicked = ImGui::InvisibleButton(label, ImVec2(w, h));
+        const bool hov = ImGui::IsItemHovered();
+        if (hov && tip && *tip) ImGui::SetTooltip("%s", tip);
+        const ImU32 ac = col::accent;
+        dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), sel ? ac : hov ? col::fieldHover : col::field, uiRound(h * 0.5f));
+        if (!sel) dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), col::border, uiRound(h * 0.5f));
+        ImGui::PushFont(fontSmallBold());
+        dl->AddText(ImVec2(p0.x + 11.0f * s, p0.y + (h - ImGui::GetFontSize()) * 0.5f), sel ? col::onAccent : col::text, label);
+        ImGui::PopFont();
+        x += w + 5.0f * s;
+        return clicked;
+    };
+    const bool on = pb.mode.enabled != 0;
+    if (chip("Off", !on, "Just your base EQ.")) a.pbApplyMode(nullptr);
+    bool known = false;
+    for (const auto& m : a.pbModes_) {
+        const bool sel = on && m.name == a.pbModeName_;
+        known |= sel;
+        if (chip(m.name.c_str(), sel, m.description.c_str())) a.pbApplyMode(&m);
+    }
+    if (on && !known) chip(a.pbModeName_.empty() ? "Custom" : a.pbModeName_.c_str(), true, "Your own mode settings.");
+
+    ImGui::SetCursorScreenPos(ImVec2(rx, r.Min.y));
+    static const char* const kLayers[] = {"EDIT BASE", "EDIT MODE"};
+    if (Segmented("##layer", &a.pbLayer, kLayers, 2, segW)) a.pbBand = 0;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("Which layer the graph, the band chips and the BAND panel edit.\nBase = your headphones' correction; Mode = the layer on top.");
+    ImGui::SetCursorScreenPos(ImVec2(r.Max.x - saveW, r.Min.y));
+    if (IconButton("##savemode", Icon::Save, "Save the mode layer as one of your modes")) {
+        std::snprintf(a.pbSaveName_, sizeof(a.pbSaveName_), "%s", a.pbModeName_.c_str());
+        ImGui::OpenPopup("Save mode");
+    }
+    ImGui::SetNextWindowSize(ImVec2(380.0f * s, 0));
+    if (ImGui::BeginPopupModal("Save mode", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Name");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputText("##name", a.pbSaveName_, sizeof(a.pbSaveName_), ImGuiInputTextFlags_EnterReturnsTrue);
+        std::string name = a.pbSaveName_;
+        for (char& c : name)
+            if (std::strchr("<>:\"/\\|?*", c)) c = '_';
+        ImGui::Spacing();
+        ImGui::BeginDisabled(name.empty());
+        if (TextButton("Save", Icon::Save, nullptr, 0.0f, true) || (enter && !name.empty())) {
+            const std::wstring dir = userPresetDir(L"playback-modes");
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            PlaybackParams q = pb;
+            q.mode.enabled = 1;
+            std::ofstream f(fs::path(dir) / (toWide(name) + L".ini"), std::ios::binary | std::ios::trunc);
+            f << "preset.name = " << a.pbSaveName_ << "\npreset.description = \n" << serializePlayback(q, kPbModeLayer);
+            f.close();
+            a.pbScanPresets();
+            a.pbModeName_ = a.pbSaveName_;
+            a.notify(f ? "Saved mode " + std::string(a.pbSaveName_) + "." : std::string("Couldn't save the mode."));
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (TextButton("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
 
 void playbackPage(App& a, const ImRect& area) {
     const float s = S();
@@ -420,7 +539,7 @@ void playbackPage(App& a, const ImRect& area) {
                 std::error_code ec;
                 fs::create_directories(dir, ec);
                 std::ofstream f(fs::path(dir) / (toWide(name) + L".ini"), std::ios::binary | std::ios::trunc);
-                f << "preset.name = " << a.pbSaveName_ << "\npreset.description = \n" << serializePlayback(pb);
+                f << "preset.name = " << a.pbSaveName_ << "\npreset.description = \n" << serializePlayback(pb, kPbBase);
                 f.close();
                 a.pbScanPresets();
                 a.pbPresetName_ = a.pbSaveName_;
@@ -439,13 +558,25 @@ void playbackPage(App& a, const ImRect& area) {
     // ---------------------------------------------------------------- main: response plot
     const float ctrlH = std::floor(PanelHeaderH() + KnobSize().y + 14.0f * s);
     const float chipH = std::floor(30.0f * s);
-    const ImRect plotPanel(main.Min, ImVec2(main.Max.x, main.Max.y - ctrlH - chipH - 2 * gap));
+    const float modeH = std::floor(PanelHeaderH() + ImGui::GetFrameHeight() + 6.0f * s);
+    const ImRect modeBar(main.Min, ImVec2(main.Max.x, main.Min.y + modeH));
+    const ImRect plotPanel(ImVec2(main.Min.x, modeBar.Max.y + gap), ImVec2(main.Max.x, main.Max.y - ctrlH - chipH - 2 * gap));
+    // which layer the graph handles, chips and BAND panel edit
+    const bool modeLayer = a.pbLayer == 1;
+    PbBand* bands = modeLayer ? pb.mode.bands : pb.bands;
+    int32_t& nBands = modeLayer ? pb.mode.numBands : pb.numBands;
+    const int maxBands = modeLayer ? kPbModeBands : kPbBands;
+    auto bcol = [&](int i, int alpha = 255) { return bandColor(i + (modeLayer ? 6 : 0), alpha); };
+    a.pbBand = std::clamp(a.pbBand, 0, std::max(0, nBands - 1));
+    modeBarUi(a, dl, modeBar);
     const double fs = link.state() && link.state()->sampleRate.load() ? (double)link.state()->sampleRate.load() : 48000.0;
     {
         const ImRect r = Panel(dl, plotPanel, "FREQUENCY RESPONSE  ·  LEFT AND RIGHT");
         float maxAbs = 12.0f;
         for (int i = 0; i < pb.numBands; ++i)
             if (pb.bands[i].on && hasGain(pb.bands[i].type)) maxAbs = std::max(maxAbs, std::fabs(pb.bands[i].gainDb) + 3.0f);
+        for (int i = 0; i < pb.mode.numBands && pb.mode.enabled; ++i)
+            if (pb.mode.bands[i].on && hasGain(pb.mode.bands[i].type)) maxAbs = std::max(maxAbs, std::fabs(pb.mode.bands[i].gainDb) + 3.0f);
         maxAbs = std::fabs(pb.preampDb) + maxAbs > 24.0f ? 30.0f : maxAbs > 12.0f ? 24.0f : 12.0f;
         const FreqAxis fx{r.Min.x, r.Max.x};
         const DbAxis ax{r.Min.y + 10.0f * s, r.Max.y - 18.0f * s, -maxAbs, maxAbs};
@@ -472,8 +603,8 @@ void playbackPage(App& a, const ImRect& area) {
         // the selected band's own curve, filled
         static std::vector<ImVec2> pts, ptsR;
         const float stepX = 2.0f;
-        if (pb.numBands > 0 && a.pbBand < pb.numBands && pb.bands[a.pbBand].on) {
-            const PbBand& b = pb.bands[a.pbBand];
+        if (nBands > 0 && a.pbBand < nBands && bands[a.pbBand].on) {
+            const PbBand& b = bands[a.pbBand];
             const BiquadCoeffs c = pbBandCoeffs(b, fs);
             const float y0 = ax.toY(0.0f);
             const ImDrawListFlags fl = dl->Flags;
@@ -481,7 +612,7 @@ void playbackPage(App& a, const ImRect& area) {
             float px = r.Min.x, py = std::clamp(ax.toY((float)design::magnitudeDb(c, fs, fx.toFreq(px))), r.Min.y, r.Max.y);
             for (float x = r.Min.x + stepX; x <= r.Max.x; x += stepX) {
                 const float y = std::clamp(ax.toY((float)design::magnitudeDb(c, fs, fx.toFreq(x))), r.Min.y, r.Max.y);
-                dl->AddQuadFilled(ImVec2(px, y0), ImVec2(px, py), ImVec2(x, y), ImVec2(x, y0), bandColor(a.pbBand, 40));
+                dl->AddQuadFilled(ImVec2(px, y0), ImVec2(px, py), ImVec2(x, y), ImVec2(x, y0), bcol(a.pbBand, 40));
                 px = x;
                 py = y;
             }
@@ -505,6 +636,13 @@ void playbackPage(App& a, const ImRect& area) {
             return d;
         };
         const ImU32 colR = dist(ac, col::warm) > 150 ? mixCol(ac, col::warm, 0.8f) : bandColor(5);
+        if (pb.enabled && pb.mode.enabled) {   // the base alone, for reference
+            static std::vector<ImVec2> ptsB;
+            ptsB.clear();
+            for (float x = r.Min.x; x <= r.Max.x; x += stepX)
+                ptsB.emplace_back(x, std::clamp(ax.toY(PlaybackChain::responseDb(pb, fs, fx.toFreq(x), 0, kPbBase)), r.Min.y - 4, r.Max.y + 4));
+            dl->AddPolyline(ptsB.data(), (int)ptsB.size(), withAlpha(col::textDim, 150), 0, 1.3f * s);
+        }
         if (differ) dl->AddPolyline(ptsR.data(), (int)ptsR.size(), withAlpha(colR, 230), 0, 2.0f * s);
         dl->AddPolyline(pts.data(), (int)pts.size(), pb.enabled ? ac : withAlpha(col::textDim, 160), 0, 2.2f * s);
 
@@ -514,8 +652,8 @@ void playbackPage(App& a, const ImRect& area) {
         auto handlePos = [&](const PbBand& b) {
             return ImVec2(fx.toX(b.freqHz), ax.toY(hasGain(b.type) ? std::clamp(b.gainDb, -maxAbs, maxAbs) : 0.0f));
         };
-        for (int i = 0; i < pb.numBands; ++i) {
-            const ImVec2 hp = handlePos(pb.bands[i]);
+        for (int i = 0; i < nBands; ++i) {
+            const ImVec2 hp = handlePos(bands[i]);
             const float d = std::hypot(io.MousePos.x - hp.x, io.MousePos.y - hp.y);
             if (d < hotD) hotD = d, hot = i;
         }
@@ -525,37 +663,38 @@ void playbackPage(App& a, const ImRect& area) {
             if (hot >= 0) {
                 a.pbBand = hot;
                 dragging = hot;
-            } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && pb.numBands < kPbBands) {
+            } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && nBands < maxBands) {
                 PbBand nb;
                 nb.on = 1;
                 nb.type = (int32_t)PbType::Peak;
                 nb.freqHz = std::clamp(fx.toFreq(io.MousePos.x), 20.0f, 20000.0f);
                 nb.gainDb = std::round(ax.toDb(io.MousePos.y) * 10.0f) / 10.0f;
                 nb.q = 1.0f;
-                pb.bands[pb.numBands] = nb;
-                a.pbBand = pb.numBands++;
+                bands[nBands] = nb;
+                a.pbBand = nBands++;
+                if (modeLayer) pb.mode.enabled = 1;
                 dragging = a.pbBand;
             }
         }
-        if (dragging >= 0 && dragging < pb.numBands && act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
-            PbBand& b = pb.bands[dragging];
+        if (dragging >= 0 && dragging < nBands && act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+            PbBand& b = bands[dragging];
             const float fine = io.KeyShift ? 0.2f : 1.0f;
             const float nx = fx.toX(b.freqHz) + io.MouseDelta.x * fine;
             b.freqHz = std::clamp(std::round(fx.toFreq(nx)), 10.0f, 22000.0f);
             if (hasGain(b.type)) b.gainDb = std::clamp(b.gainDb - io.MouseDelta.y * fine * (2 * maxAbs) / (ax.y1 - ax.y0), -30.0f, 30.0f);
         }
         if (hov && io.MouseWheel != 0.0f && (hot >= 0 || dragging >= 0)) {
-            PbBand& b = pb.bands[dragging >= 0 ? dragging : hot];
+            PbBand& b = bands[dragging >= 0 ? dragging : hot];
             a.pbBand = dragging >= 0 ? dragging : hot;
             if (isShelf(b.type) && b.slopeDb > 0.0f) b.slopeDb = std::clamp(b.slopeDb * std::pow(1.12f, io.MouseWheel), 0.1f, 24.0f);
             else b.q = std::clamp(b.q * std::pow(1.12f, io.MouseWheel), 0.1f, 30.0f);
         }
-        for (int i = 0; i < pb.numBands; ++i) {
-            const PbBand& b = pb.bands[i];
+        for (int i = 0; i < nBands; ++i) {
+            const PbBand& b = bands[i];
             const ImVec2 hp = handlePos(b);
             const bool sel = i == a.pbBand;
             const float rad = (sel ? 8.5f : 7.0f) * s;
-            const ImU32 c = bandColor(i, b.on ? 255 : 90);
+            const ImU32 c = bcol(i, b.on ? 255 : 90);
             dl->AddCircleFilled(hp, rad, b.on ? withAlpha(c, sel ? 255 : 200) : col::plotBg);
             dl->AddCircle(hp, rad, sel || i == hot ? col::white : withAlpha(c, 255), 0, (sel ? 2.0f : 1.4f) * s);
             char n[4];
@@ -566,7 +705,7 @@ void playbackPage(App& a, const ImRect& area) {
             ImGui::PopFont();
         }
         if (hov && hot >= 0 && dragging < 0) {
-            const PbBand& b = pb.bands[hot];
+            const PbBand& b = bands[hot];
             ImGui::SetTooltip("%d: %s  Q %.2f  (%s)\nDrag: frequency/gain  ·  wheel: %s  ·  Shift: fine", hot + 1, bandSummary(b).c_str(), b.q,
                               channelLabel(b.channelMask).c_str(), isShelf(b.type) && b.slopeDb > 0 ? "slope" : "width (Q)");
         } else if (hov && hot < 0 && dragging < 0) {
@@ -581,6 +720,7 @@ void playbackPage(App& a, const ImRect& area) {
             dl->AddText(ImVec2(lx + 19.0f * s, ly), col::textDim, t);
             lx += 19.0f * s + ImGui::CalcTextSize(t).x + 14.0f * s;
         };
+        if (pb.enabled && pb.mode.enabled) legend(withAlpha(col::textDim, 150), "base only");
         if (!pb.enabled) legend(withAlpha(col::textDim, 160), "EQ off: flat");
         else if (differ) {
             legend(ac, "left");
@@ -596,8 +736,8 @@ void playbackPage(App& a, const ImRect& area) {
         float x = main.Min.x;
         const float y = plotPanel.Max.y + gap;
         const float cw = std::floor(42.0f * s);
-        for (int i = 0; i < pb.numBands; ++i) {
-            const PbBand& b = pb.bands[i];
+        for (int i = 0; i < nBands; ++i) {
+            const PbBand& b = bands[i];
             const ImRect cr(ImVec2(x, y), ImVec2(x + cw, y + chipH));
             ImGui::SetCursorScreenPos(cr.Min);
             ImGui::PushID(i);
@@ -606,7 +746,7 @@ void playbackPage(App& a, const ImRect& area) {
             if (h) ImGui::SetTooltip("%d: %s", i + 1, bandSummary(b).c_str());
             ImGui::PopID();
             const bool sel = i == a.pbBand;
-            const ImU32 c = bandColor(i);
+            const ImU32 c = bcol(i);
             dl->AddRectFilled(cr.Min, cr.Max, sel ? withAlpha(c, 70) : h ? col::fieldHover : col::field, uiRound(5.0f * s));
             dl->AddRect(cr.Min, cr.Max, sel ? c : withAlpha(c, b.on ? 140 : 50), uiRound(5.0f * s), 0, sel ? 1.6f * s : 1.0f);
             dl->AddRectFilled(ImVec2(cr.Min.x + 7.0f * s, cr.GetCenter().y - 3.0f * s), ImVec2(cr.Min.x + 13.0f * s, cr.GetCenter().y + 3.0f * s),
@@ -618,14 +758,15 @@ void playbackPage(App& a, const ImRect& area) {
             ImGui::PopFont();
             x += cw + 4.0f * s;
         }
-        if (pb.numBands < kPbBands) {
+        if (nBands < maxBands) {
             ImGui::SetCursorScreenPos(ImVec2(x, y + (chipH - ImGui::GetFrameHeight()) * 0.5f));
             if (TextButton("Add band", Icon::Plus, "Add a band (or double-click the graph where you want it).")) {
                 PbBand nb;
                 nb.on = 1;
                 nb.q = 1.0f;
-                pb.bands[pb.numBands] = nb;
-                a.pbBand = pb.numBands++;
+                bands[nBands] = nb;
+                a.pbBand = nBands++;
+                if (modeLayer) pb.mode.enabled = 1;
             }
             x = ImGui::GetItemRectMax().x + 10.0f * s;
         }
@@ -657,16 +798,16 @@ void playbackPage(App& a, const ImRect& area) {
     {
         ImGui::PushID("band");
         char title[48];
-        if (pb.numBands > 0) std::snprintf(title, sizeof(title), "BAND %d", std::clamp(a.pbBand, 0, pb.numBands - 1) + 1);
+        if (nBands > 0) std::snprintf(title, sizeof(title), modeLayer ? "MODE BAND %d" : "BAND %d", std::clamp(a.pbBand, 0, nBands - 1) + 1);
         else std::snprintf(title, sizeof(title), "BAND");
-        const ImU32 bc = pb.numBands > 0 ? bandColor(std::clamp(a.pbBand, 0, pb.numBands - 1)) : ac;
+        const ImU32 bc = nBands > 0 ? bcol(std::clamp(a.pbBand, 0, nBands - 1)) : ac;
         const ImRect r = Panel(dl, ImRect(ImVec2(main.Min.x, cy0), ImVec2(main.Min.x + bandW, main.Max.y)), title, bc);
-        if (pb.numBands == 0) {
+        if (nBands == 0) {
             ImGui::SetCursorScreenPos(ImVec2(r.Min.x, r.Min.y + 8.0f * s));
             ImGui::TextColored(toVec4(col::textDim), "No bands yet. Load a preset, import from Peace / Equalizer APO,\nor double-click the graph to add one.");
         } else {
-            a.pbBand = std::clamp(a.pbBand, 0, pb.numBands - 1);
-            PbBand& b = pb.bands[a.pbBand];
+            a.pbBand = std::clamp(a.pbBand, 0, nBands - 1);
+            PbBand& b = bands[a.pbBand];
             setAccent(bc);
             const float colW = 150.0f * s;
             ImGui::SetCursorScreenPos(r.Min);
@@ -704,8 +845,8 @@ void playbackPage(App& a, const ImRect& area) {
             IconButtonStyle del;
             del.framed = false;
             if (IconButton("##del", Icon::Minus, "Delete this band", del)) {
-                for (int i = a.pbBand; i + 1 < pb.numBands; ++i) pb.bands[i] = pb.bands[i + 1];
-                pb.bands[--pb.numBands] = PbBand{};
+                for (int i = a.pbBand; i + 1 < nBands; ++i) bands[i] = bands[i + 1];
+                bands[--nBands] = PbBand{};
                 a.pbBand = std::max(0, a.pbBand - 1);
             } else {
                 float kx = r.Min.x + colW + 18.0f * s;
@@ -745,7 +886,12 @@ void playbackPage(App& a, const ImRect& area) {
         };
         KnobStyle k;
         k.tip = "Gain before the EQ. Lower it when bands boost, so loud parts don't clip.";
-        knobAt([&] { Knob("##pre", "PREAMP", &pb.preampDb, -30.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        if (modeLayer) {
+            k.tip = "Gain of the mode layer, added to the preamp while the mode is on (lower it when the mode boosts).";
+            knobAt([&] { Knob("##mgain", "MODE GAIN", &pb.mode.gainDb, -18.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        } else {
+            knobAt([&] { Knob("##pre", "PREAMP", &pb.preampDb, -30.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        }
         k.tip = "Left/right balance.";
         knobAt([&] { Knob("##bal", "BALANCE", &pb.balance, -1.0f, 1.0f, 0.0f, Unit::Bipolar, Scale::Linear, k); });
         k.tip = "Extra gain on the left channel only (matches a quieter earbud).";

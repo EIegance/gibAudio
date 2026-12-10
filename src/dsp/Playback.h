@@ -15,6 +15,7 @@
 namespace gib {
 
 constexpr int kPbBands = 24;
+constexpr int kPbModeBands = 12;   // bands in the mode layer (gaming, music, ...)
 constexpr int kPbMaxCh = 8;   // L R C SUB RL RR SL SR (WAVEFORMATEXTENSIBLE order)
 
 enum class PbType : int32_t { Peak = 0, LowShelf, HighShelf, LowPass, HighPass, BandPass, Notch, AllPass, Count };
@@ -32,6 +33,16 @@ struct PbBand {
     float bwOct = 0.0f;            // non-shelves: > 0 = bandwidth in octaves (EAPO "BW Oct"), used instead of q
 };
 
+// The mode layer: sits on top of the base (the device correction, e.g. an earbud EQ)
+// and can be switched without touching it. Same zero-latency filters, run after the
+// base bands.
+struct PbMode {
+    int32_t enabled = 0;
+    float gainDb = 0.0f;                  // added to the preamp while the mode is on
+    int32_t numBands = 0;
+    PbBand bands[kPbModeBands];
+};
+
 struct PlaybackParams {
     int32_t enabled = 1;
     float preampDb = 0.0f;
@@ -43,7 +54,11 @@ struct PlaybackParams {
     PbBand bands[kPbBands];
     int32_t clipGuard = 1;
     float ceilingDb = -0.3f;
+    PbMode mode;                          // optional layer on top (pbm.* keys)
 };
+
+// Which parts serializePlayback writes: the base (pb.*), the mode layer (pbm.*), or both.
+enum PbSection : int { kPbBase = 1, kPbModeLayer = 2, kPbAll = 3 };
 
 PlaybackParams defaultPlaybackParams();
 
@@ -53,7 +68,7 @@ const char* pbChannelName(int ch);        // "L", "R", "C", "SUB", "RL", "RR", "
 // Text form ("pb.*" keys, one readable line per band), used for presets and settings:
 //   pb.band3 = on peak 791 Hz 2.4 dB Q 1.277 ch all
 //   pb.band1 = on lowshelf 28 Hz 2.5 dB slope 0.917 ch all
-std::string serializePlayback(const PlaybackParams& p);
+std::string serializePlayback(const PlaybackParams& p, int sections = kPbAll);
 // Applies the pb.* keys found in text over p. Returns false and fills *error on a
 // malformed value (unknown keys are ignored).
 bool deserializePlayback(const std::string& text, PlaybackParams& p, std::string* error = nullptr);
@@ -69,8 +84,9 @@ public:
     void setParams(const PlaybackParams& p);
     void process(float* interleaved, int frames);
 
-    // Magnitude response (dB) of the EQ + gains on one channel, excluding channel ops and the guard.
-    static float responseDb(const PlaybackParams& p, double fs, double f, int channel);
+    // Magnitude response (dB) of the EQ + gains on one channel, excluding channel ops and the
+    // guard. `sections` picks base and/or mode layer (the mode only counts while enabled).
+    static float responseDb(const PlaybackParams& p, double fs, double f, int channel, int sections = kPbAll);
 
     int channels() const { return ch_; }
     float peakInDb(int c) const { return peakIn_[c]; }
@@ -82,8 +98,8 @@ private:
     int ch_ = 2;
     PlaybackParams p_;
     int numActive_ = 0;
-    int bandIdx_[kPbBands] = {};
-    Biquad bq_[kPbBands][kPbMaxCh];
+    int bandMask_[kPbBands + kPbModeBands] = {};   // channel mask of each active band (0 = all)
+    Biquad bq_[kPbBands + kPbModeBands][kPbMaxCh];
     float gain_[kPbMaxCh] = {};
     float ceiling_ = 1.0f;
     float guardGain_ = 1.0f, guardRel_ = 0.0f;
