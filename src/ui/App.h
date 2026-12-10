@@ -47,6 +47,7 @@ public:
     bool minimizeToTray() const { return minimizeToTray_ != 0; }
     bool alwaysOnTop() const { return alwaysOnTop_ != 0; }
     bool startHidden() const { return startHidden_ != 0; }
+    int appIcon() const { return appIcon_; }   // 0 = default, N = icon concept N (ICON 10 + N)
     bool trayHintShown() const { return trayHintShown_; }
     void setTrayHintShown();
     bool bypassed() const { return p.bypassAll != 0; }
@@ -208,6 +209,7 @@ private:
     int saveCat_ = -1;                          // category of the open "Save preset" dialog
     bool openSave_ = false, openResetAll_ = false, openSettings_ = false;
     int32_t closeToTray_ = 1, minimizeToTray_ = 0, alwaysOnTop_ = 0, startHidden_ = 1;
+    int32_t appIcon_ = 0;
     bool trayHintShown_ = false;
     int32_t startupOn_ = 0;                     // mirror of the Run key while the settings window is open
     void settingsModal();

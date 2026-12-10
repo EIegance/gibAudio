@@ -5,6 +5,18 @@
 
 1 ICON "gibaudio.ico"
 
+// App icon concepts (scripts/make_icon.py), switchable in Settings: ICON 10 + N, thumbnail RCDATA 500 + N
+11 ICON "icons\\concept-1.ico"
+501 RCDATA "icons\\concept-1.png"
+12 ICON "icons\\concept-2.ico"
+502 RCDATA "icons\\concept-2.png"
+13 ICON "icons\\concept-3.ico"
+503 RCDATA "icons\\concept-3.png"
+14 ICON "icons\\concept-4.ico"
+504 RCDATA "icons\\concept-4.png"
+15 ICON "icons\\concept-5.ico"
+505 RCDATA "icons\\concept-5.png"
+
 // Style previews for the setup wizard (scripts/make_look_previews.py); id = 300 + style
 300 RCDATA "looks\\look-0.png"
 301 RCDATA "looks\\look-1.png"
@@ -14,6 +26,23 @@
 305 RCDATA "looks\\look-5.png"
 306 RCDATA "looks\\look-6.png"
 307 RCDATA "looks\\look-7.png"
+
+// Header wordmark (scripts/make_wordmark.py): white masks tinted per theme, one pair per
+// pixel height; id = 400 + 2*index ("gib"), +1 ("Audio")
+400 RCDATA "logo\\wm-26-gib.png"
+401 RCDATA "logo\\wm-26-audio.png"
+402 RCDATA "logo\\wm-33-gib.png"
+403 RCDATA "logo\\wm-33-audio.png"
+404 RCDATA "logo\\wm-39-gib.png"
+405 RCDATA "logo\\wm-39-audio.png"
+406 RCDATA "logo\\wm-46-gib.png"
+407 RCDATA "logo\\wm-46-audio.png"
+408 RCDATA "logo\\wm-52-gib.png"
+409 RCDATA "logo\\wm-52-audio.png"
+410 RCDATA "logo\\wm-65-gib.png"
+411 RCDATA "logo\\wm-65-audio.png"
+412 RCDATA "logo\\wm-78-gib.png"
+413 RCDATA "logo\\wm-78-audio.png"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION GIB_VERSION_MAJOR, GIB_VERSION_MINOR, GIB_VERSION_PATCH, 0

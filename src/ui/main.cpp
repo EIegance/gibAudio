@@ -18,7 +18,6 @@
 //   --style <n>            UI style index (overrides the saved one)
 //   --autostart            started by Windows at sign-in ("Start with Windows"): may start hidden in the tray
 #include "ui/App.h"
-#include "ui/Logo.h"
 #include "ui/Textures.h"
 #include "ui/Theme.h"
 
@@ -61,74 +60,11 @@ constexpr UINT_PTR kTrayRetryTimer = 1;
 NOTIFYICONDATAW g_nid{};
 HICON g_iconBig = nullptr, g_iconSmall = nullptr;
 
-// App icon drawn in code (teal tile with level bars) until the real logo lands.
-HICON makeAppIcon(int size) {
-    BITMAPV5HEADER bh{};
-    bh.bV5Size = sizeof(bh);
-    bh.bV5Width = size;
-    bh.bV5Height = -size;
-    bh.bV5Planes = 1;
-    bh.bV5BitCount = 32;
-    bh.bV5Compression = BI_BITFIELDS;
-    bh.bV5RedMask = 0x00FF0000;
-    bh.bV5GreenMask = 0x0000FF00;
-    bh.bV5BlueMask = 0x000000FF;
-    bh.bV5AlphaMask = 0xFF000000;
-    void* bits = nullptr;
-    HDC dc = GetDC(nullptr);
-    HBITMAP color = CreateDIBSection(dc, reinterpret_cast<BITMAPINFO*>(&bh), DIB_RGB_COLORS, &bits, nullptr, 0);
-    ReleaseDC(nullptr, dc);
-    if (!color) return LoadIcon(nullptr, IDI_APPLICATION);
-    auto* px = static_cast<uint32_t*>(bits);
-    const float n = (float)size, rad = n * 0.22f;
-    const bool tiny = size < 28;
-    const int lines = tiny ? gib::ui::kLogoLinesSmall : gib::ui::kLogoLines;
-    const float hw = std::max(0.6f / n, gib::ui::logoLineHalfW(tiny) * 0.86f);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x) {
-            // coverage of the rounded square, of the waveform lines and of the scanline (4x4 supersampling)
-            float cov = 0.0f, bar = 0.0f, scan = 0.0f, barV = 0.0f;
-            for (int sy = 0; sy < 4; ++sy)
-                for (int sx = 0; sx < 4; ++sx) {
-                    const float fx = (float)x + (sx + 0.5f) / 4.0f, fy = (float)y + (sy + 0.5f) / 4.0f;
-                    const float dx = std::max(std::max(rad - fx, fx - (n - rad)), 0.0f);
-                    const float dy = std::max(std::max(rad - fy, fy - (n - rad)), 0.0f);
-                    if (dx * dx + dy * dy > rad * rad) continue;
-                    cov += 1.0f / 16.0f;
-                    // the mark sits in the inner 76 % of the tile
-                    const float u = (fx / n - 0.12f) / 0.76f, v = (fy / n - 0.12f) / 0.76f;
-                    bool hit = false;
-                    for (int i = 0; i < lines && !hit; ++i) {
-                        const float cx = gib::ui::logoLineX(i, lines), hh = gib::ui::logoLineHalfH(i, tiny);
-                        const float ddx = std::fabs(u - cx), ddy = std::max(std::fabs(v - 0.5f) - (hh - hw), 0.0f);
-                        if (ddx < hw && ddx * ddx + ddy * ddy < hw * hw) hit = true;
-                    }
-                    if (hit) {
-                        bar += 1.0f / 16.0f;
-                        barV += v / 16.0f;
-                    } else if (std::fabs(v - 0.5f) < std::max(0.5f / n, 0.015f) && ((u > -0.05f && u < 0.07f) || (u > 0.93f && u < 1.05f))) {
-                        scan += 1.0f / 16.0f;
-                    }
-                }
-            const float t = (float)y / n;   // tile: deep graphite-teal gradient
-            float r = 22 + (11 - 22) * t, g = 40 + (22 - 40) * t, b = 46 + (27 - 46) * t;
-            if (cov > 0.0f) {
-                const float kb = bar / cov, ks = scan / cov * 0.55f;
-                const float vv = bar > 0.0f ? barV / bar : 0.5f;   // line color: ice at the top -> teal at the foot
-                const float lr = 190 + (40 - 190) * vv, lg = 250 + (200 - 250) * vv, lb = 245 + (190 - 245) * vv;
-                r += (lr - r) * kb + (40 - r) * ks;
-                g += (lg - g) * kb + (200 - g) * ks;
-                b += (lb - b) * kb + (190 - b) * ks;
-            }
-            const uint32_t a = (uint32_t)(cov * 255.0f + 0.5f);
-            // premultiplied alpha
-            px[y * size + x] = (a << 24) | ((uint32_t)(r * cov) << 16) | ((uint32_t)(g * cov) << 8) | (uint32_t)(b * cov);
-        }
-    HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
-    ICONINFO ii{TRUE, 0, 0, mask, color};
-    HICON icon = CreateIconIndirect(&ii);
-    DeleteObject(color);
-    DeleteObject(mask);
+// The app icon (src/ui/res/gibaudio.ico, resource 1) at the size Windows asks for.
+// choice: 0 = the default (ICON 1), N = icon concept N (ICON 10 + N, Settings > APP ICON).
+HICON loadAppIcon(int size, int choice = 0) {
+    const int id = choice > 0 ? 10 + choice : 1;
+    HICON icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
     return icon ? icon : LoadIcon(nullptr, IDI_APPLICATION);
 }
 
@@ -422,8 +358,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    g_iconBig = makeAppIcon(GetSystemMetrics(SM_CXICON));
-    g_iconSmall = makeAppIcon(GetSystemMetrics(SM_CXSMICON));
+    g_iconBig = loadAppIcon(GetSystemMetrics(SM_CXICON));
+    g_iconSmall = loadAppIcon(GetSystemMetrics(SM_CXSMICON));
     wc.hIcon = g_iconBig;
     wc.hIconSm = g_iconSmall;
     wc.lpszClassName = L"gibAudioWindow";
@@ -466,6 +402,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     };
     bool lightBar = gib::ui::uiStyleIsLight(), onTop = false;
     applyTitleBar(lightBar);
+    // Settings > APP ICON (trying the icon concepts): window, taskbar and tray. The first pair
+    // (loaded before the settings, also the class icons) is kept; later ones are freed.
+    int iconChoice = 0;
+    bool ownIcons = false;
+    auto applyIcon = [&](int choice) {
+        iconChoice = choice;
+        HICON bigIcon = loadAppIcon(GetSystemMetrics(SM_CXICON), choice), smallIcon = loadAppIcon(GetSystemMetrics(SM_CXSMICON), choice);
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)bigIcon);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
+        std::swap(g_iconBig, bigIcon);
+        std::swap(g_iconSmall, smallIcon);
+        if (g_trayOn) {
+            g_nid.hIcon = g_iconSmall;
+            NOTIFYICONDATAW n = g_nid;
+            n.uFlags = NIF_ICON;
+            Shell_NotifyIconW(NIM_MODIFY, &n);
+        }
+        if (ownIcons) {
+            DestroyIcon(bigIcon);
+            DestroyIcon(smallIcon);
+        }
+        ownIcons = true;
+    };
+    if (app.appIcon() != 0) applyIcon(app.appIcon());
     if (!headless) {
         gib::ui::App::refreshStartupPath();
         g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -521,6 +481,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         }
         // Settings the window shell owns: title bar colour (light styles) and always-on-top.
         if (gib::ui::uiStyleIsLight() != lightBar) applyTitleBar(lightBar = !lightBar);
+        if (app.appIcon() != iconChoice) applyIcon(app.appIcon());
         if (app.alwaysOnTop() != onTop) {
             onTop = !onTop;
             SetWindowPos(hwnd, onTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

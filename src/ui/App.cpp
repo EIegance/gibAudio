@@ -1,4 +1,5 @@
 #include "gib_version.h"
+#include "ui/Textures.h"
 #include "ui/App.h"
 #include "engine/ParamsIO.h"
 #include "ui/Theme.h"
@@ -645,6 +646,8 @@ void App::load() {
     flag("app.minimizetotray", minimizeToTray_);
     flag("app.alwaysontop", alwaysOnTop_);
     flag("app.starthidden", startHidden_);
+    flag("app.icon", appIcon_);
+    if (appIcon_ < 0 || appIcon_ > (int)std::size(kIconConcepts)) appIcon_ = 0;
     if (auto it = kv.find("app.onboarded"); it != kv.end()) onboarded_ = it->second == "1";
     if (auto it = kv.find("app.trayhint"); it != kv.end()) trayHintShown_ = it->second == "1";
     // ui.style.v 2: saved since Vintage Rack became the default (older files switch to it once)
@@ -690,6 +693,7 @@ void App::save() {
     f << "app.minimizetotray = " << minimizeToTray_ << "\n";
     f << "app.alwaysontop = " << alwaysOnTop_ << "\n";
     f << "app.starthidden = " << startHidden_ << "\n";
+    f << "app.icon = " << appIcon_ << "\n";
     f << "app.trayhint = " << (trayHintShown_ ? 1 : 0) << "\n";
     f << "app.onboarded = " << (onboarded_ ? 1 : 0) << "\n";
     f << "[ui]\nui.style = " << uiStyle() << "\n";
@@ -1032,9 +1036,26 @@ void App::frame(float dt) {
 // TOP BAR
 // ====================================================================================
 
-// The wordmark only (no icon mark). Returns its width. A drawn font logo will replace the text.
+// The wordmark (assets/logo/wordmark.svg): "gib" in the accent, "Audio" in the text color.
+// Pre-rendered masks at the nearest pixel height, drawn 1:1 so it stays crisp. Returns its width.
 float App::logo(ImVec2 pos, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    {
+        const float want = 26.0f * S();
+        int best = 0;
+        for (int i = 1; i < (int)std::size(kWordmarkHeights); ++i)
+            if (std::fabs(kWordmarkHeights[i] - want) < std::fabs(kWordmarkHeights[best] - want)) best = i;
+        ImVec2 sz;
+        const ImTextureID gib = resourceImage(kResWordmark + 2 * best, &sz);
+        const ImTextureID audio = resourceImage(kResWordmark + 2 * best + 1);
+        if (gib && audio) {
+            const ImVec2 a(std::floor(pos.x), std::floor(pos.y + (h - sz.y) * 0.5f));
+            const ImVec2 b(a.x + sz.x, a.y + sz.y);
+            dl->AddImage(gib, a, b, ImVec2(0, 0), ImVec2(1, 1), col::accent);
+            dl->AddImage(audio, a, b, ImVec2(0, 0), ImVec2(1, 1), col::text);
+            return sz.x;
+        }
+    }
     ImGui::PushFont(fontTitle());
     const float ty = std::floor(pos.y + (h - ImGui::GetFontSize()) * 0.5f - 1.0f * S());
     const float gw = ImGui::CalcTextSize("gib").x;
@@ -1780,6 +1801,32 @@ void App::settingsModal() {
                     "gibAudio only needs to run to change settings or to LISTEN."
                   : "In this mode the sound is processed inside gibAudio, so it has to be running (the tray is enough) "
                     "for your mic to be processed.");
+
+    // ---- app icon (trying the concepts: window, taskbar and tray switch live)
+    heading("APP ICON");
+    {
+        const float ts = std::floor(40.0f * s), pad = 5.0f * s;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (int i = 0; i < (int)std::size(kIconConcepts); ++i) {
+            if (i) ImGui::SameLine(0, 8.0f * s);
+            const ImVec2 c0 = ImGui::GetCursorScreenPos();
+            ImGui::PushID(i);
+            const bool sel = appIcon_ == i + 1 || (appIcon_ == 0 && i == 0);
+            if (ImGui::InvisibleButton("icon", ImVec2(ts + 2 * pad, ts + 2 * pad))) {
+                appIcon_ = i + 1;
+                changed = true;
+            }
+            const bool hov = ImGui::IsItemHovered();
+            if (sel || hov)
+                dl->AddRect(c0, ImVec2(c0.x + ts + 2 * pad, c0.y + ts + 2 * pad), sel ? col::accent : col::textFaint, 6.0f * s, 0, sel ? 2.0f * s : 1.0f * s);
+            if (ImTextureID t = resourceImage(kResIconConcept + i + 1))
+                dl->AddImage(t, ImVec2(c0.x + pad, c0.y + pad), ImVec2(c0.x + pad + ts, c0.y + pad + ts));
+            if (hov) ImGui::SetTooltip("%d  %s\n%s", i + 1, kIconConcepts[i].name, kIconConcepts[i].desc);
+            ImGui::PopID();
+        }
+        note("Preview: the window, taskbar and tray icon change right away. The exe and Start menu keep the default "
+             "(concept 1) until one is picked for good.");
+    }
 
     // ---- setup
     heading("SETUP");
