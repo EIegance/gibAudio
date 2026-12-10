@@ -1,5 +1,5 @@
 // gibAudio - state shared between the playback APO (audiodg.exe) and the UI, in a
-// named section "Global\GibAudioPb.<endpoint-guid>" (see SharedSection.h for the
+// named section "Global\gibAudioPb.<endpoint-guid>" (see SharedSection.h for the
 // security model; same DACL, same Global -> Local fallback).
 // Parameters persist as %ProgramData%\gibAudio\playback\<guid>.ini.
 #pragma once

@@ -3,3 +3,4 @@
 3|Amber, no tile|amber gib on its own with a thin dark edge, no tile
 4|Cream, amber dot|cream gib on a dark rounded tile, only the i-dot in amber
 5|Ink on cream|near-black gib on a warm cream tile
+6|Silver, amber dot|concept 4 with a subtle brushed-metal sheen on the letters

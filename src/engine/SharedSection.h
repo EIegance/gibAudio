@@ -1,7 +1,7 @@
 // gibAudio - SharedState in a named shared-memory section, shared between the
 // APO (inside audiodg.exe, LocalService, session 0) and the UI (user session).
 //
-// The APO creates "Global\GibAudio.<endpoint-guid>" (services hold
+// The APO creates "Global\gibAudio.<endpoint-guid>" (services hold
 // SeCreateGlobalPrivilege) with a DACL that lets interactive users map it; the UI
 // opens it. Without that privilege (tests, a normal user) "Local\" is used.
 // Parameters are persisted as %ProgramData%\gibAudio\endpoints\<guid>.ini: the UI

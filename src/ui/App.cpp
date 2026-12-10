@@ -1,5 +1,6 @@
 #include "gib_version.h"
 #include "ui/Textures.h"
+#include "engine/FixCase.h"
 #include "ui/App.h"
 #include "engine/ParamsIO.h"
 #include "ui/Theme.h"
@@ -24,6 +25,8 @@ std::wstring settingsPath() {
     std::wstring p;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) {
         p = std::wstring(base) + L"\\gibAudio";
+        static const bool fixed = fixNameCase(p);   // a "GibAudio" folder from before the rename
+        (void)fixed;
         CreateDirectoryW(p.c_str(), nullptr);
         p += L"\\settings.ini";
     }

@@ -18,6 +18,7 @@ constexpr IconConcept kIconConcepts[] = {
     {"Amber, no tile", "amber gib on its own with a thin dark edge, no tile"},
     {"Cream, amber dot", "cream gib on a dark rounded tile, only the i-dot in amber"},
     {"Ink on cream", "near-black gib on a warm cream tile"},
+    {"Silver, amber dot", "concept 4 with a subtle brushed-metal sheen on the letters"},
 };
 constexpr int kWordmarkHeights[] = {26, 33, 39, 46, 52, 65, 78};
 

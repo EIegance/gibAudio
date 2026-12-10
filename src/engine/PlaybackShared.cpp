@@ -54,8 +54,9 @@ bool isRenderEndpoint(const std::wstring& guid) {
     return true;
 }
 
-static std::wstring pbSectionName(const wchar_t* ns, const std::wstring& guid) {
-    return std::wstring(ns) + L"\\GibAudioPb." + endpointGuid(guid);
+// legacy: the pre-rename name an older, still-loaded APO uses (see SharedSection.cpp).
+static std::wstring pbSectionName(const wchar_t* ns, const std::wstring& guid, bool legacy = false) {
+    return std::wstring(ns) + (legacy ? L"\\GibAudioPb." : L"\\gibAudioPb.") + endpointGuid(guid);
 }
 
 bool PlaybackSection::map(void* h) {
@@ -106,8 +107,9 @@ bool PlaybackSection::create(const std::wstring& guid) {
 
 bool PlaybackSection::open(const std::wstring& guid) {
     close();
+    for (const bool legacy : {false, true})
     for (const wchar_t* ns : {L"Global", L"Local"}) {
-        name_ = pbSectionName(ns, guid);
+        name_ = pbSectionName(ns, guid, legacy);
         HANDLE h = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name_.c_str());
         if (!h || !map(h)) continue;
         std::atomic_ref<uint32_t> magic(state_->magic);

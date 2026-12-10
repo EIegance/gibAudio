@@ -82,7 +82,7 @@ The same `VoiceChain` runs in several hosts:
   slot Equalizer APO uses). EFX was not honored by the USB Audio class driver in testing. It backs up the previous values and restarts
   `Audiosrv`. The DLL is copied to `%ProgramFiles%\gibAudio` because `audiodg.exe` runs as
   LocalService and can't read user drives.
-- UI link: the APO creates the named section `Global\GibAudio.<endpoint-guid>`
+- UI link: the APO creates the named section `Global\gibAudio.<endpoint-guid>`
   (`Local\` when it lacks `SeCreateGlobalPrivilege`, e.g. in tests) that holds the whole
   `SharedState`, with a DACL letting authenticated users map it. The UI opens it, writes
   params through the seqlock and reads telemetry. If several instances run (SFX mode),

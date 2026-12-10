@@ -16,6 +16,8 @@
 504 RCDATA "icons\\concept-4.png"
 15 ICON "icons\\concept-5.ico"
 505 RCDATA "icons\\concept-5.png"
+16 ICON "icons\\concept-6.ico"
+506 RCDATA "icons\\concept-6.png"
 
 // Style previews for the setup wizard (scripts/make_look_previews.py); id = 300 + style
 300 RCDATA "looks\\look-0.png"

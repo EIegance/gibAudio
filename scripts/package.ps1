@@ -17,7 +17,7 @@ $num = [regex]::Match($label, '^\d+\.\d+\.\d+').Value + '.0'
 if (-not $label) { throw 'no version in gib_version.h' }
 
 # Tests must pass before anything ships.
-foreach ($t in 'gibdsp_tests', 'playback_tests', 'apo_host_test') {
+foreach ($t in 'gibdsp_tests', 'playback_tests', 'enhance_tests', 'apo_host_test') {
     & (Join-Path $build "$t.exe") | Out-Null
     if ($LASTEXITCODE) { throw "$t failed ($LASTEXITCODE)" }
 }

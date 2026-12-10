@@ -343,7 +343,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     const bool headless = !snapshot.empty() || !selftest.empty();
 
     // Single instance (two hosts fighting over the same mic is never what you want).
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\GibAudio.SingleInstance");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\gibAudio.SingleInstance");
     if (!headless && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (autostart) return 0;   // already running: nothing to show at sign-in
         if (HWND other = FindWindowW(L"gibAudioWindow", nullptr)) {

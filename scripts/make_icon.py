@@ -25,6 +25,9 @@ EDGE = '#3c3c40'      # hairline that keeps the tile visible on a dark taskbar
 INK = '#14100a'       # theme "onAccent"
 CREAM = '#e8e3d5'     # Matte Cream body
 CREAM_EDGE = '#bdb7a6'
+# Subtle brushed metal for the light letters (concept 6): a soft vertical sheen, light at the
+# top, a faint darker horizon just below the middle, a little lift at the foot.
+METAL = [(0.00, '#fbfaf6'), (0.46, '#e7e4dc'), (0.54, '#d2cec4'), (1.00, '#e3e0d8')]
 
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 FINAL = '1'
@@ -41,6 +44,8 @@ CONCEPTS = {
               tile=CHARCOAL, edge=EDGE, glyph=CREAM, dot=AMBER),
     '5': dict(name='Ink on cream', desc='near-black gib on a warm cream tile',
               tile=CREAM, edge=CREAM_EDGE, glyph=INK),
+    '6': dict(name='Silver, amber dot', desc='concept 4 with a subtle brushed-metal sheen on the letters',
+              tile=CHARCOAL, edge=EDGE, glyph='metal', dot=AMBER),
 }
 for _n, _c in CONCEPTS.items():
     _c['label'] = '%s  %s' % (_n, _c['name'])
@@ -127,6 +132,10 @@ def icon_svg(name, size=256, nudge=(0.0, 0.0), probe=False):
     tx = 128 - (OX + (e_ib - e_gi) / 2) * k + nudge[0] * px
     ty = 128 - OY * k + nudge[1] * px
     out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">']
+    if c['glyph'] == 'metal' and not probe:
+        # in the letters' own units (inside the transform below), so one sheen spans all three
+        out.append('<defs><linearGradient id="metal" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="%g">%s'
+                   '</linearGradient></defs>' % (GH, ''.join('<stop offset="%g" stop-color="%s"/>' % st for st in METAL)))
     if c['tile'] and not probe:
         rect = '<rect x="%g" y="%g" width="%g" height="%g" rx="%.2f" fill="%s"/>'
         if c['edge']:
@@ -144,6 +153,8 @@ def icon_svg(name, size=256, nudge=(0.0, 0.0), probe=False):
                        % (d, move(dx), c['outline'], 2 * ow + c['weight']))
     for d, dx, role in parts:
         col = '#ffffff' if probe else c.get(role, c['glyph'])
+        if col == 'metal':
+            col = 'url(#metal)'
         sw = ' stroke="%s" stroke-width="%.2f" stroke-linejoin="round"' % (col, c['weight']) if c['weight'] else ''
         out.append('<path d="%s"%s fill="%s"%s/>' % (d, move(dx), col, sw))
     out.append('</g>')

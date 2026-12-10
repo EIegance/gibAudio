@@ -66,8 +66,10 @@ bool saveParamsFile(const std::wstring& path, const VoiceParams& p) {
     return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
-static std::wstring sectionName(const wchar_t* ns, const std::wstring& guid) {
-    return std::wstring(ns) + L"\\GibAudio." + endpointGuid(guid);
+// legacy: the name before the rename to gibAudio, still used by an older APO that audiodg
+// keeps loaded until the audio service restarts (open() falls back to it).
+static std::wstring sectionName(const wchar_t* ns, const std::wstring& guid, bool legacy = false) {
+    return std::wstring(ns) + (legacy ? L"\\GibAudio." : L"\\gibAudio.") + endpointGuid(guid);
 }
 
 bool SharedSection::map(void* h) {
@@ -122,8 +124,9 @@ bool SharedSection::create(const std::wstring& guid) {
 
 bool SharedSection::open(const std::wstring& guid) {
     close();
+    for (const bool legacy : {false, true})
     for (const wchar_t* ns : {L"Global", L"Local"}) {
-        name_ = sectionName(ns, guid);
+        name_ = sectionName(ns, guid, legacy);
         HANDLE h = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name_.c_str());
         if (!h || !map(h)) continue;
         std::atomic_ref<uint32_t> magic(state_->magic);

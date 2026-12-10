@@ -40,6 +40,8 @@
 #include <utility>
 #include <vector>
 
+#include "../engine/FixCase.h"
+
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -1045,6 +1047,7 @@ bool RegisterInstalledDll(const std::wstring& dll) {
 
 bool EnsureDataDirs() {
     const std::wstring root = DataDir(), eps = root + L"\\endpoints";
+    if (!gib::fixNameCase(root)) Warn(L"could not rename the old GibAudio folder to {} (in use)", root);
     for (const auto& d : {root, eps}) {
         if (!CreateDirectoryW(d.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
             Fail(L"cannot create {}: {}", d, ErrText(GetLastError()));

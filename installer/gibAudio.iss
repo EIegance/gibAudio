@@ -45,7 +45,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
-AppMutex=Local\GibAudio.SingleInstance
+AppMutex=Local\gibAudio.SingleInstance,Local\GibAudio.SingleInstance
 
 [Tasks]
 Name: "startmenu"; Description: "Add gibAudio to the &Start menu"
