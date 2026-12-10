@@ -98,6 +98,10 @@ def layout(name, size):
     mid = 24 < size <= 48
     c['weight'] = {16: 0.9, 20: 0.7, 24: 0.5}.get(size, 0.0)
     c['gap_px'] = 1.0 if size <= 48 else 0.0     # keep at least this much air between letters
+    # Small sizes: center the letters' outline exactly (equal margins, edges on whole pixels).
+    # The optical center and the sharpening nudges each move it by up to half a pixel, which
+    # reads as off-center at 16-24 px.
+    c['box_center'] = size <= 48
     if c['tile']:
         c['margin'] = 0 if small else (4 if mid else 10)
         c['radius'] = 0.215 * (256 - 2 * c['margin'])
@@ -129,8 +133,19 @@ def icon_svg(name, size=256, nudge=(0.0, 0.0), probe=False):
         k = c['width'] * t / (GW + e_gi + e_ib + 2 * ow)
         need = c['gap_px'] * px / k + c['weight']
         e_gi, e_ib = max(0.0, need - GAP_GI), max(0.0, need - GAP_IB)
-    tx = 128 - (OX + (e_ib - e_gi) / 2) * k + nudge[0] * px
-    ty = 128 - OY * k + nudge[1] * px
+    ox, oy = OX, OY
+    if c['box_center']:
+        # width in device pixels -> the nearest whole number with the tile's parity, so both
+        # side margins are equal whole pixels
+        w_units = GW + e_gi + e_ib + 2 * ow
+        w_px = w_units * k / px
+        n = round(w_px)
+        if (size - n) % 2:
+            n += 1 if w_px > n else -1
+        k *= n / w_px
+        ox, oy = GW / 2, GH / 2
+    tx = 128 - (ox + (e_ib - e_gi) / 2) * k + nudge[0] * px
+    ty = 128 - oy * k + nudge[1] * px
     out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">']
     if c['glyph'] == 'metal' and not probe:
         # in the letters' own units (inside the transform below), so one sheen spans all three
@@ -172,8 +187,12 @@ def best_nudge(name, size):
     if (name, size) not in _nudges:
         best, arg = None, (0.0, 0.0)
         steps = [i / 8.0 for i in range(-4, 4)]
+        if layout(name, size)['box_center']:   # stay exactly centered: no nudging
+            xsteps, steps = [0.0], [0.0]
+        else:
+            xsteps = steps
         for dy in steps:
-            for dx in steps:
+            for dx in xsteps:
                 a = render(icon_svg(name, size, (dx, dy), probe=True), size).getchannel('A')
                 # fewer half-covered pixels = sharper; ties go to the smallest move
                 blur = sum(min(v, 255 - v) for v in a.tobytes())
