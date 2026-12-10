@@ -22,12 +22,12 @@ const LayoutInfo kLayouts[kNumLayouts] = {
     {"Classic", "Top bar, chain strip, one module at a time.", true},
     {"Rack", "Every module as a rack unit in one column.", false},
     {"Simple", "Four macro knobs and voice tiles.", false},
-    {"Sidebar", "Chain and presets in a left rail.", false},
+    {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
-    {"Mini", "A small always-on-top strip or tile.", false},
+    {"Mini", "A small always-on-top strip or tile.", true},
     {"Dashboard", "Mic and playback side by side.", false},
     {"Console", "The chain as channel strips.", false},
-    {"Playback v2", "Reorganised playback page.", false},
+    {"Playback v2", "Reorganised playback page (classic mic page).", true},
 };
 
 } // namespace
@@ -37,10 +37,20 @@ int Layouts::valid(int l) { return built(l) ? l : (int)kLayoutClassic; }
 const char* Layouts::name(int l) { return kLayouts[l >= 0 && l < kNumLayouts ? l : 0].name; }
 const char* Layouts::description(int l) { return kLayouts[l >= 0 && l < kNumLayouts ? l : 0].description; }
 
-bool Layouts::frame(App&, float) { return false; }
+bool Layouts::frame(App& a, float dt) {
+    switch (a.layout_) {
+    case kLayoutSidebar: sidebar(a, dt); return true;
+    case kLayoutMini: mini(a, dt); return true;
+    default: return false;
+    }
+}
 
 bool Layouts::middle(App& a, const ImRect& area, float dt) {
-    if (a.page != 0) return false;   // the playback page is the same in these layouts
+    if (a.page != 0) {   // the playback page is the same in these layouts, except in concept 8
+        if (a.layout_ != kLayoutPlayback2) return false;
+        playback2(a, area);
+        return true;
+    }
     switch (a.layout_) {
     case kLayoutPedalboard: pedalboard(a, area, dt); return true;
     default: return false;
@@ -66,6 +76,7 @@ bool Layouts::settingsUi(App& a, float width, float height) {
         else std::snprintf(buf, size, "%d  %s", i, kLayouts[i].name);
     };
     char cur[48];
+    bool closeSettings = false;
     title(a.layout_, cur, sizeof(cur));
     if (ComboBegin("##layout", cur, std::min(width - 20.0f * s, 260.0f * s))) {
         for (int i = 0; i < kNumLayouts; ++i) {
@@ -73,6 +84,10 @@ bool Layouts::settingsUi(App& a, float width, float height) {
             char t[48];
             title(i, t, sizeof(t));
             if (ImGui::Selectable(t, a.layout_ == i) && a.layout_ != i) {
+                if (i == kLayoutMini) {   // the window shrinks: remember where to return, close Settings
+                    miniEnter(a, a.layout_);
+                    closeSettings = true;
+                }
                 a.layout_ = i;
                 changed = true;
             }
@@ -80,6 +95,7 @@ bool Layouts::settingsUi(App& a, float width, float height) {
         }
         ImGui::EndCombo();
     }
+    if (closeSettings) ImGui::CloseCurrentPopup();
     Tip("Layout concepts to try. They all drive the same engine, presets and settings; switch back any time.");
     ImGui::SetCursorScreenPos(p0);
     ImGui::Dummy(ImVec2(width, height));
@@ -87,8 +103,11 @@ bool Layouts::settingsUi(App& a, float width, float height) {
     return changed;
 }
 
-void Layouts::load(App&, const std::map<std::string, std::string>& kv) { pedalLoad(kv); }
+void Layouts::load(App&, const std::map<std::string, std::string>& kv) {
+    pedalLoad(kv);
+    miniLoad(kv);
+}
 
-std::string Layouts::save(const App&) { return pedalSave(); }
+std::string Layouts::save(const App&) { return pedalSave() + miniSave(); }
 
 } // namespace gib::ui

@@ -113,10 +113,19 @@ public:
     // ---- experimental layouts (Layouts.h; Settings > LAYOUT (PREVIEW), --layout N)
     int layout() const { return layout_; }
     void modulePanel(const ImRect& r);          // the selected module: frame, header, full view
+    // Mini mode (Mini.cpp): the window shell follows these.
+    int miniShape() const;                      // 0 normal window, 1 strip, 2 tile
+    bool miniPinned() const;                    // topmost while mini
+    bool takeMiniDrag();                        // true once: start moving the window
+    // Session-only mute: the engine gets the output gain at -200 dB; p is untouched.
+    bool muted() const { return muted_; }
+    void setMuted(bool m);
 
 private:
     friend struct Layouts;
     int32_t layout_ = 0;
+    bool muted_ = false;
+    VoiceParams engineParams() const;           // p, or p silenced while muted
     // ---- audio engine plumbing (App.cpp, "AUDIO ENGINE" section). Everything that
     // knows about WasapiEngine / devices lives there, behind these few functions.
     void engineInit();

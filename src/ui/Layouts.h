@@ -42,6 +42,19 @@ struct Layouts {
 
     // ---- the layouts
     static void pedalboard(App& a, const ImRect& area, float dt);    // Pedalboard.cpp
+    static void sidebar(App& a, float dt);                           // Sidebar.cpp (whole window)
+    static void mini(App& a, float dt);                              // Mini.cpp (whole window)
+    static void playback2(App& a, const ImRect& area);               // PlaybackView.cpp (playback page v2)
+    static ImRect pbResponsePlot(App& a, ImDrawList* dl, const ImRect& panel, const char* title);   // PlaybackView.cpp
+    static void pbPresetButtons(App& a, const ImRect& r);            // PlaybackView.cpp
+    static void miniEnter(App& a, int fromLayout);
+    static void miniLoad(const std::map<std::string, std::string>& kv);
+    static std::string miniSave();
+    // small pieces (Sidebar.cpp)
+    static void presetNameBox(App& a, int cat, float width);         // preset name that opens the browser popup
+    static void openSavePreset(App& a, int cat);
+    static void bypassButton(App& a, const ImRect& r);
+    static void meterPair(App& a, const ImRect& r);                  // IN + OUT on one plate
     static void pedalLoad(const std::map<std::string, std::string>& kv);
     static std::string pedalSave();
 
