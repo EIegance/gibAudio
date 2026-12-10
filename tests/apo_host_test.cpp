@@ -29,6 +29,8 @@ static int g_fail = 0;
     } while (0)
 
 static const GUID kClsid = {0x9a7a9ff5, 0x8578, 0x4ab4, {0x96, 0x08, 0x59, 0x10, 0x5a, 0xe9, 0x5b, 0x23}};
+#include "engine/PlaybackShared.h"
+#include <propvarutil.h>
 static const wchar_t* kEndpoint = L"{00000000-0000-0000-0000-000000000000}";
 
 template <typename T> struct Com {
@@ -89,6 +91,49 @@ static HRESULT makeType(int ch, int fs, bool isFloat, IAudioMediaType** out) {
     w.SubFormat = isFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
     *out = new TestMediaType(w);
     return S_OK;
+}
+
+// Endpoint property store with just PKEY_AudioEndpoint_GUID (what the engine passes in APOInitSystemEffects).
+struct FakeProps : IPropertyStore {
+    std::wstring guid;
+    STDMETHOD(QueryInterface)(REFIID riid, void** ppv) override {
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IPropertyStore)) {
+            *ppv = this;
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHOD_(ULONG, AddRef)() override { return 2; }
+    STDMETHOD_(ULONG, Release)() override { return 1; }
+    STDMETHOD(GetCount)(DWORD* c) override { *c = 1; return S_OK; }
+    STDMETHOD(GetAt)(DWORD, PROPERTYKEY*) override { return E_NOTIMPL; }
+    STDMETHOD(GetValue)(REFPROPERTYKEY key, PROPVARIANT* v) override {
+        static const PROPERTYKEY kGuid = {{0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 4};
+        PropVariantInit(v);
+        if (key.fmtid != kGuid.fmtid || key.pid != kGuid.pid) return S_OK;
+        v->vt = VT_LPWSTR;
+        v->pwszVal = (LPWSTR)CoTaskMemAlloc((guid.size() + 1) * sizeof(wchar_t));
+        wcscpy_s(v->pwszVal, guid.size() + 1, guid.c_str());
+        return S_OK;
+    }
+    STDMETHOD(SetValue)(REFPROPERTYKEY, REFPROPVARIANT) override { return E_NOTIMPL; }
+    STDMETHOD(Commit)() override { return E_NOTIMPL; }
+};
+
+// Any playback endpoint on this machine (read-only registry lookup), lower-case "{guid}".
+static std::wstring someRenderEndpoint() {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render", 0,
+                      KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS)
+        return {};
+    wchar_t name[128];
+    DWORD len = 128;
+    std::wstring g;
+    if (RegEnumKeyExW(k, 0, name, &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) g = name;
+    RegCloseKey(k);
+    for (auto& c : g) c = (wchar_t)towlower(c);
+    return g;
 }
 
 int main() {
@@ -239,6 +284,70 @@ int main() {
                 for (auto v : buf) ok &= std::fabs(v) < 1.0f;
             }
             CHECK(ok, "silent input never leaks garbage");
+        }
+        CHECK(SUCCEEDED(cfg->UnlockForProcess()), "unlock");
+    }
+    if (const std::wstring rg = someRenderEndpoint(); !rg.empty()) {
+        std::printf("playback mode (render endpoint %ls)\n", rg.c_str());
+        Com<IClassFactory> cf;
+        getClassObject(kClsid, __uuidof(IClassFactory), (void**)&cf);
+        Com<IAudioProcessingObject> apo;
+        CHECK(cf.p && SUCCEEDED(cf->CreateInstance(nullptr, __uuidof(IAudioProcessingObject), (void**)&apo)), "instance");
+        Com<IAudioProcessingObjectRT> rt;
+        Com<IAudioProcessingObjectConfiguration> cfg;
+        apo->QueryInterface(__uuidof(IAudioProcessingObjectRT), (void**)&rt);
+        apo->QueryInterface(__uuidof(IAudioProcessingObjectConfiguration), (void**)&cfg);
+        FakeProps props;
+        props.guid = rg;
+        APOInitSystemEffects2 init{};
+        init.APOInit = {sizeof(APOInitSystemEffects2), kClsid};
+        init.pAPOEndpointProperties = &props;
+        CHECK(SUCCEEDED(apo->Initialize(sizeof(init), (BYTE*)&init)), "initialize with endpoint properties");
+        HNSTIME lat = -1;
+        CHECK(SUCCEEDED(apo->GetLatency(&lat)) && lat == 0, "zero latency");
+
+        constexpr UINT32 kFrames = 441;
+        Com<IAudioMediaType> f32;
+        makeType(2, 44100, true, &f32);
+        APO_CONNECTION_DESCRIPTOR din{APO_CONNECTION_BUFFER_TYPE_EXTERNAL, 0, kFrames, f32.p, APO_CONNECTION_DESCRIPTOR_SIGNATURE};
+        APO_CONNECTION_DESCRIPTOR dout = din;
+        APO_CONNECTION_DESCRIPTOR* pin = &din;
+        APO_CONNECTION_DESCRIPTOR* pout = &dout;
+        CHECK(SUCCEEDED(cfg->LockForProcess(1, &pin, 1, &pout)), "lock");
+
+        PlaybackSection ui;
+        CHECK(ui.open(rg), "UI opens playback section");
+        if (PlaybackShared* s = ui.state()) {
+            PlaybackParams p = defaultPlaybackParams();
+            p.swapLR = 1;          // L input must come out on R...
+            p.preampDb = -6.0f;    // ...6 dB down
+            p.clipGuard = 0;
+            s->params.write(p);
+        }
+        std::vector<float> buf(kFrames * 2);
+        double inSq = 0, outL = 0, outR = 0;
+        for (int blk = 0; blk < 100; ++blk) {
+            for (UINT32 i = 0; i < kFrames; ++i) {
+                buf[i * 2] = (float)(0.2 * std::sin(2 * 3.14159265358979 * 1000.0 * (blk * kFrames + i) / 44100.0));
+                buf[i * 2 + 1] = 0.0f;
+                if (blk >= 50) inSq += (double)buf[i * 2] * buf[i * 2];
+            }
+            APO_CONNECTION_PROPERTY pi{(UINT_PTR)buf.data(), kFrames, BUFFER_VALID, APO_CONNECTION_PROPERTY_SIGNATURE};
+            APO_CONNECTION_PROPERTY po{(UINT_PTR)buf.data(), 0, BUFFER_INVALID, APO_CONNECTION_PROPERTY_SIGNATURE};
+            APO_CONNECTION_PROPERTY* ppi = &pi;
+            APO_CONNECTION_PROPERTY* ppo = &po;
+            rt->APOProcess(1, &ppi, 1, &ppo);
+            if (blk >= 50)
+                for (UINT32 i = 0; i < kFrames; ++i) {
+                    outL += (double)buf[i * 2] * buf[i * 2];
+                    outR += (double)buf[i * 2 + 1] * buf[i * 2 + 1];
+                }
+        }
+        const double gR = 10 * std::log10(outR / inSq);
+        CHECK(outL < inSq * 1e-9 && std::fabs(gR + 6.0) < 0.05, "swap + preamp: L %.3g, R %.2f dB", outL, gR);
+        if (PlaybackShared* s = ui.state()) {
+            CHECK(s->sampleRate.load() == 44100 && s->channels.load() == 2, "playback telemetry format");
+            CHECK(s->apoBeatMs.load() != 0 && s->peakOutDb[1].load() > -30.0f, "playback telemetry levels");
         }
         CHECK(SUCCEEDED(cfg->UnlockForProcess()), "unlock");
     }

@@ -43,8 +43,11 @@ add_library(gibdsp STATIC
   src/dsp/Oversampler.cpp
   src/dsp/Saturator.cpp
   src/dsp/VoiceChain.cpp
+  src/dsp/Playback.cpp
+  src/dsp/EqImport.cpp
   src/engine/ParamsIO.cpp
-  src/engine/SharedSection.cpp)
+  src/engine/SharedSection.cpp
+  src/engine/PlaybackShared.cpp)
 target_include_directories(gibdsp PUBLIC src)
 target_link_libraries(gibdsp PUBLIC gib_warnings advapi32 shell32 ole32)
 
@@ -56,7 +59,7 @@ add_library(GibAudioApo SHARED
 target_link_libraries(GibAudioApo PRIVATE gibdsp propsys)
 
 add_executable(apo_host_test tests/apo_host_test.cpp)
-target_link_libraries(apo_host_test PRIVATE gibdsp ole32)
+target_link_libraries(apo_host_test PRIVATE gibdsp ole32 propsys)
 add_dependencies(apo_host_test GibAudioApo)
 
 # Elevated configurator: install/uninstall the APO on endpoints.
@@ -77,8 +80,9 @@ add_executable(GibAudio WIN32
   src/host/WasapiEngine.cpp
   src/host/DemoSource.cpp
   src/host/ApoClient.cpp
+  src/host/PlaybackClient.cpp
   ${GIB_UI_SOURCES})
-target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs)
+target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs comdlg32 shell32)
 # Factory presets ship next to the exe.
 add_custom_command(TARGET GibAudio POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/presets $<TARGET_FILE_DIR:GibAudio>/presets)
@@ -94,3 +98,7 @@ target_link_libraries(gibdsp_bench PRIVATE gibdsp)
 add_executable(preset_loudness tests/preset_loudness.cpp)
 target_link_libraries(preset_loudness PRIVATE gibdsp)
 target_compile_definitions(preset_loudness PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# Playback EQ: DSP, text format, Peace / Equalizer APO import.
+add_executable(playback_tests tests/playback_tests.cpp)
+target_link_libraries(playback_tests PRIVATE gibdsp)
+target_compile_definitions(playback_tests PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

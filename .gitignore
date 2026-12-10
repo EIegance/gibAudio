@@ -5,3 +5,8 @@
 *.aps
 CMakeUserPresets.json
 /snapshots/
+
+# Logo round 3: the pose-check sheet contains a game screenshot (pose reference only, never publish)
+docs/logo/round3/reference-pose.png
+docs/logo/round3/sheet.png
+docs/logo/round3/index.html

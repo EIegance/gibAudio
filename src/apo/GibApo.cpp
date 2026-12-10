@@ -184,7 +184,7 @@ STDMETHODIMP GibApo::Reset() { return S_OK; }
 
 STDMETHODIMP GibApo::GetLatency(HNSTIME* pTime) {
     if (!pTime) return E_POINTER;
-    *pTime = (HNSTIME)(chain_.latencySamples() / fs_ * 1.0e7);
+    *pTime = render_ ? 0 : (HNSTIME)(chain_.latencySamples() / fs_ * 1.0e7);
     return S_OK;
 }
 
@@ -225,8 +225,20 @@ STDMETHODIMP GibApo::Initialize(UINT32 cbDataSize, BYTE* pbyData) {
         discoveryOnly_ = reinterpret_cast<const APOInitSystemEffects2*>(pbyData)->InitializeForDiscoveryOnly != FALSE;
     if (endpoint_.empty()) endpoint_ = L"{00000000-0000-0000-0000-000000000000}";   // test hosts
 
-    apoLog(L"Initialize cb=%u endpoint=%ls discovery=%d", cbDataSize, endpoint_.c_str(), discoveryOnly_ ? 1 : 0);
-    if (!discoveryOnly_) {
+    render_ = isRenderEndpoint(endpoint_);
+    apoLog(L"Initialize cb=%u endpoint=%ls (%ls) discovery=%d", cbDataSize, endpoint_.c_str(), render_ ? L"playback" : L"capture",
+           discoveryOnly_ ? 1 : 0);
+    if (!discoveryOnly_ && render_) {
+        pbParams_ = defaultPlaybackParams();
+        const bool ok = pbSection_.create(endpoint_);
+        apoLog(L"  playback section %ls: %ls", pbSection_.name().c_str(), ok ? (pbSection_.created() ? L"created" : L"opened") : L"FAILED");
+        if (ok) {
+            uint32_t seq = 0;
+            pbSection_.state()->params.readIfChanged(pbParams_, seq);
+        } else {
+            loadPlaybackFile(playbackParamsPath(endpoint_), pbParams_);
+        }
+    } else if (!discoveryOnly_) {
         const bool ok = section_.create(endpoint_);
         apoLog(L"  shared section %ls: %ls (err %lu)", section_.name().c_str(), ok ? (section_.created() ? L"created" : L"opened") : L"FAILED",
                ok ? 0ul : GetLastError());
@@ -310,6 +322,24 @@ STDMETHODIMP GibApo::LockForProcess(UINT32 nIn, APO_CONNECTION_DESCRIPTOR** in, 
     channels_ = fi.dwSamplesPerFrame;
     fs_ = fi.fFramesPerSecond;
     maxFrames_ = in[0]->u32MaxFrameCount;
+    LARGE_INTEGER qf;
+    QueryPerformanceFrequency(&qf);
+    qpcToSec_ = 1.0 / (double)qf.QuadPart;
+    if (render_) {
+        pb_.prepare(fs_, (int)channels_);
+        if (PlaybackShared* s = pbSection_.state()) {
+            pbSeq_ = 0;
+            s->params.readIfChanged(pbParams_, pbSeq_);
+            s->channels.store(channels_, std::memory_order_relaxed);
+            s->maxFrames.store(maxFrames_, std::memory_order_relaxed);
+            s->sampleRate.store((uint32_t)fs_, std::memory_order_relaxed);
+        }
+        pb_.setParams(pbParams_);
+        pbSilent_ = true;
+        locked_ = true;
+        apoLog(L"LockForProcess (playback) %u ch, %.0f Hz, max %u frames, %d bands", channels_, fs_, maxFrames_, pbParams_.numBands);
+        return S_OK;
+    }
     chain_.prepare(fs_);   // allocates: fine here, not in APOProcess
     if (SharedState* s = section_.state()) {
         paramSeq_ = 0;
@@ -336,6 +366,10 @@ STDMETHODIMP_(void) GibApo::APOProcess(UINT32 nIn, APO_CONNECTION_PROPERTY** in,
     if (nIn < 1 || nOut < 1) return;
     APO_CONNECTION_PROPERTY* ic = in[0];
     APO_CONNECTION_PROPERTY* oc = out[0];
+    if (render_) {
+        processPlayback(ic, oc);
+        return;
+    }
     const UINT32 frames = ic->u32ValidFrameCount;
     float* src = reinterpret_cast<float*>(ic->pBuffer);
     float* dst = reinterpret_cast<float*>(oc->pBuffer);
@@ -375,6 +409,64 @@ STDMETHODIMP_(void) GibApo::APOProcess(UINT32 nIn, APO_CONNECTION_PROPERTY** in,
     }
     oc->u32ValidFrameCount = frames;
     oc->u32BufferFlags = BUFFER_VALID;
+}
+
+// Playback EQ on a render endpoint. Real-time: no allocation, no locks, no logging.
+void GibApo::processPlayback(APO_CONNECTION_PROPERTY* ic, APO_CONNECTION_PROPERTY* oc) {
+    const UINT32 frames = ic->u32ValidFrameCount;
+    float* src = reinterpret_cast<float*>(ic->pBuffer);
+    float* dst = reinterpret_cast<float*>(oc->pBuffer);
+    const int ch = (int)channels_;
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
+
+    PlaybackShared* s = pbSection_.state();
+    bool owner = false;
+    if (s) {
+        if (s->params.readIfChanged(pbParams_, pbSeq_)) pb_.setParams(pbParams_);
+        const uint64_t now = GetTickCount64();
+        s->apoBeatMs.store(now, std::memory_order_relaxed);
+        uint64_t o = s->owner.load(std::memory_order_relaxed);
+        if (o != instanceId_ && now - s->ownerBeatMs.load(std::memory_order_relaxed) > 500) s->owner.compare_exchange_strong(o, instanceId_);
+        owner = s->owner.load(std::memory_order_relaxed) == instanceId_;
+        if (owner) s->ownerBeatMs.store(now, std::memory_order_relaxed);
+    }
+
+    if (ic->u32BufferFlags == BUFFER_SILENT || !src || !dst) {
+        // Silence in = silence out. Clear the filter state once so the next sound
+        // starts clean (a filter at rest on zeros has zero state anyway).
+        if (!pbSilent_) {
+            pb_.reset();
+            pbSilent_ = true;
+        }
+        oc->u32ValidFrameCount = frames;
+        oc->u32BufferFlags = BUFFER_SILENT;
+        if (owner && s)
+            for (int c = 0; c < std::min(ch, kPbMaxCh); ++c) {
+                s->peakInDb[c].store(-120.0f, std::memory_order_relaxed);
+                s->peakOutDb[c].store(-120.0f, std::memory_order_relaxed);
+            }
+        return;
+    }
+    pbSilent_ = false;
+    if (dst != src) std::memcpy(dst, src, (size_t)frames * ch * sizeof(float));
+    if (ch <= kPbMaxCh) pb_.process(dst, (int)frames);
+    oc->u32ValidFrameCount = frames;
+    oc->u32BufferFlags = BUFFER_VALID;
+
+    if (owner && s) {
+        for (int c = 0; c < std::min(ch, kPbMaxCh); ++c) {
+            s->peakInDb[c].store(pb_.peakInDb(c), std::memory_order_relaxed);
+            s->peakOutDb[c].store(pb_.peakOutDb(c), std::memory_order_relaxed);
+        }
+        s->guardDb.store(pb_.guardDb(), std::memory_order_relaxed);
+        LARGE_INTEGER t1;
+        QueryPerformanceCounter(&t1);
+        const double spent = (double)(t1.QuadPart - t0.QuadPart) * qpcToSec_;
+        const float load = frames ? (float)(100.0 * spent * fs_ / frames) : 0.0f;
+        const float prev = s->loadPct.load(std::memory_order_relaxed);
+        s->loadPct.store(prev + 0.05f * (load - prev), std::memory_order_relaxed);
+    }
 }
 
 // ---------------------------------------------------------------- IAudioSystemEffects2

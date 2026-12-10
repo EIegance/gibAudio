@@ -2,6 +2,7 @@
 #pragma once
 #include "host/ApoClient.h"
 #include "host/DemoSource.h"
+#include "host/PlaybackClient.h"
 #include "host/WasapiEngine.h"
 #include "ui/History.h"
 #include "ui/Presets.h"
@@ -11,13 +12,19 @@
 #include <string>
 #include <vector>
 
+struct ImRect;
+
 namespace gib::ui {
+
+class App;
+void playbackPage(App& a, const ImRect& area);   // PlaybackView.cpp
 
 class App {
 public:
     struct Options {
         bool demo = false;          // force the synthetic input
         bool persist = true;        // load/save settings
+        int style = -1;             // UI style index from --style (-1 = from settings)
         int module = kModGate;      // initially selected module
         std::string overrides;      // "key = value" lines applied after loading (--set)
         bool learnAtStart = false;  // --learn: start a noise-profile capture right away (screenshots)
@@ -31,6 +38,23 @@ public:
     void heartbeat(uint64_t nowMs) { shared_->uiHeartbeatMs.store(nowMs, std::memory_order_relaxed); }
     // --selftest: exercises undo/redo/reset/presets/value parsing without any input. Returns true if all checks pass.
     bool selfTest(const std::wstring& logPath);
+
+    // ---- app settings the window shell (main.cpp) acts on
+    bool closeToTray() const { return closeToTray_ != 0; }
+    bool minimizeToTray() const { return minimizeToTray_ != 0; }
+    bool alwaysOnTop() const { return alwaysOnTop_ != 0; }
+    bool startHidden() const { return startHidden_ != 0; }
+    bool trayHintShown() const { return trayHintShown_; }
+    void setTrayHintShown();
+    bool bypassed() const { return p.bypassAll != 0; }
+    void toggleBypass();                        // one undo step
+    void backgroundTick(float dt);              // while the window is hidden: keeps the APO link and saving alive
+    void openSettings() { openSettings_ = true; }
+
+    // "Start with Windows" (HKCU Run key). The entry starts GibAudio with --autostart.
+    static bool startupEnabled();
+    static bool setStartupEnabled(bool on);
+    static void refreshStartupPath();           // entry exists but points at another exe: update it
 
     // ---------------------------------------------------------------- used by the views
     VoiceParams p;
@@ -51,6 +75,11 @@ public:
     float rawEnergy[2] = {0, 0};    // slow average for channel auto-detect
     int module = kModGate;
     int eqBand = 0, satBand = 0;
+
+    // ---- playback EQ page (PlaybackView.cpp)
+    PlaybackParams pb = defaultPlaybackParams();
+    int page = 0;                   // 0 = mic chain, 1 = playback EQ
+    int pbBand = 0;
 
     // Denoise noise-profile capture (the result is copied into p by frame()).
     void startLearn();
@@ -105,7 +134,10 @@ private:
     void modals();
     void logo(ImVec2 pos, float h);
 
-    std::unique_ptr<SharedState> sharedOwned_;
+    std::unique_ptr<SharedState> sharedOwned_;     // the local engine's state (in APO mode: the LISTEN pass-through)
+    // UI-side stand-in while APO mode waits for the APO. Never the engine's state:
+    // edits written there would run the whole chain a second time on the monitor.
+    std::unique_ptr<SharedState> sharedApoWait_ = std::make_unique<SharedState>();
     SharedState* shared_ = nullptr;
     std::unique_ptr<WasapiEngine> engine_;
     DemoSource demoSrc_;
@@ -158,9 +190,42 @@ private:
     bool groupByTag_ = false;
     char presetFilter_[48] = "";
     int saveCat_ = -1;                          // category of the open "Save preset" dialog
-    bool openSave_ = false, openResetAll_ = false;
+    bool openSave_ = false, openResetAll_ = false, openSettings_ = false;
+    int32_t closeToTray_ = 1, minimizeToTray_ = 0, alwaysOnTop_ = 0, startHidden_ = 1;
+    bool trayHintShown_ = false;
+    int32_t startupOn_ = 0;                     // mirror of the Run key while the settings window is open
+    void settingsModal();
+    std::wstring apoGuidFor(const std::wstring& captureId) const;   // APO on that mic ("" = default mic)? -> its guid
+    std::string notice_;                        // short message shown at the bottom for a few seconds
+    double noticeUntil_ = 0.0;
+    void notify(const std::string& text, double seconds = 9.0);
     char saveName_[64] = "", saveDesc_[200] = "", saveTags_[96] = "";
     std::string saveError_;
+
+    // ---- playback EQ (PlaybackView.cpp)
+    friend void playbackPage(App& a, const ImRect& area);
+    struct PbPreset {
+        std::string name, description, text;
+        std::wstring path;
+        bool user = false;
+    };
+    void pbTick();                                         // every frame (also while hidden)
+    void pbScanPresets();
+    void pbSelectDevice(const std::wstring& guid);         // loads that device's EQ; not an undo step
+    void pbApply(const PlaybackParams& q, const std::string& presetName, bool user, const char* label);
+    bool pbRunSetup(const std::wstring& args, const char* what);   // GibAudioApoSetup.exe, elevated
+    PbLink pbLink_;
+    std::vector<PlaybackEndpoint> pbDevs_;
+    std::wstring pbGuid_;                                  // selected output device ("" = none)
+    double pbScanT_ = -1e9, pbRetryT_ = 0.0;
+    std::vector<PbPreset> pbPresets_;
+    std::string pbPresetName_;
+    bool pbPresetUser_ = false;
+    char pbSaveName_[64] = "";
+    void* pbSetupProc_ = nullptr;
+    std::wstring pbSetupLog_;
+    std::string pbSetupWhat_;
+    PlaybackParams pbSaved_;                               // last pb that was marked for saving
 };
 
 // Module views (Views.cpp). Each fills the area under the module header.

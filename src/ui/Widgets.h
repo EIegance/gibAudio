@@ -43,7 +43,7 @@ ImVec2 KnobSize(const KnobStyle& style = {});   // scaled px
 void DebugEditKnob(const char* label);
 
 // ---- icons (drawn with ImDrawList; no icon font needed)
-enum class Icon { None, Power, Undo, Redo, Reset, Save, Prev, Next, Help, Learn, ChevronDown, Plus, Minus, Warning, Check, Bolt };
+enum class Icon { None, Power, Undo, Redo, Reset, Save, Prev, Next, Help, Learn, ChevronDown, Plus, Minus, Warning, Check, Bolt, Gear };
 void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color);
 struct IconButtonStyle {
     float size = 0.0f;       // scaled px, 0 = frame height
@@ -84,8 +84,23 @@ ImRect Panel(ImDrawList* dl, const ImRect& r, const char* title, ImU32 accentCol
 void PanelLegend(ImDrawList* dl, const ImRect& panel, float& x, ImU32 color, const char* text);
 float PanelHeaderH();
 // Recessed display background for plots and meters.
-void PlotFrame(ImDrawList* dl, const ImRect& r);
-void PlotFrameBorder(ImDrawList* dl, const ImRect& r);   // call after the plot content
+// Large frames are "screens" (displays, meters); small ones are "wells" that hold body-colored text.
+// In styles with dark screens on a light body, text and plot colors drawn between the two calls on
+// a screen use the screen's inks, so always pair them and draw a screen's text in between.
+enum class PlotKind { Auto, Screen, Well };   // Auto: a screen from 60 px in both directions
+void PlotFrame(ImDrawList* dl, const ImRect& r, PlotKind kind = PlotKind::Auto);
+void PlotFrameBorder(ImDrawList* dl, const ImRect& r, PlotKind kind = PlotKind::Auto);   // call after the plot content
+
+// App-level surfaces, drawn in the current style's panel language (gradient, hairline, glass, card, faceplate...).
+enum class Chrome { TopBar, StatusBar, SidePanel, ModuleFrame, ChainCard };
+struct ChromeState {
+    ImU32 accent = 0;        // module color (ModuleFrame, ChainCard); 0 = current accent
+    bool selected = false;   // ChainCard
+    bool hovered = false;    // ChainCard
+    bool on = true;          // ChainCard: module not bypassed
+    float headerH = 0.0f;    // ModuleFrame: height of the header strip (scaled px)
+};
+void DrawChrome(ImDrawList* dl, const ImRect& r, Chrome kind, const ChromeState& st = {});
 void DashedHLine(ImDrawList* dl, float x0, float x1, float y, ImU32 c, float th);
 void DashedVLine(ImDrawList* dl, float x, float y0, float y1, ImU32 c, float th);
 

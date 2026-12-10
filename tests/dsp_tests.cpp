@@ -254,6 +254,7 @@ static void testPresetFiles() {
     int files = 0;
     for (auto& e : std::filesystem::recursive_directory_iterator(dir)) {
         if (e.path().extension() != ".ini") continue;
+        if (e.path().parent_path().filename() == "playback") continue;   // pb.* keys: checked by playback_tests
         ++files;
         std::ifstream f(e.path());
         std::stringstream ss;

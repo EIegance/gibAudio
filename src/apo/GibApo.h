@@ -1,6 +1,9 @@
-// GibAudio - system-effect APO (audio processing object) that runs the voice chain
-// directly on a capture endpoint, inside audiodg.exe. Every app that records from
-// the mic hears the processed signal; no virtual cable needed.
+// GibAudio - system-effect APO (audio processing object) inside audiodg.exe.
+//  - On a capture endpoint (mic) it runs the voice chain: every app that records
+//    from the mic hears the processed signal; no virtual cable needed.
+//  - On a render endpoint (headphones, speakers) it runs the playback EQ
+//    (PlaybackChain): a Peace / Equalizer APO replacement.
+// Same CLSID for both; the mode follows the endpoint's data flow.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -14,6 +17,7 @@
 #include <audiomediatype.h>
 
 #include "dsp/VoiceChain.h"
+#include "engine/PlaybackShared.h"
 #include "engine/SharedSection.h"
 
 #include <atomic>
@@ -84,6 +88,7 @@ public:
 
 private:
     HRESULT checkFormat(IAudioMediaType* opposite, IAudioMediaType* requested, IAudioMediaType** supported);
+    void processPlayback(APO_CONNECTION_PROPERTY* ic, APO_CONNECTION_PROPERTY* oc);
 
     IUnknown* outer_ = nullptr;
     std::atomic<ULONG> ref_{1};
@@ -100,6 +105,15 @@ private:
     VoiceChain chain_;
     VoiceParams params_;
     uint32_t paramSeq_ = 0;
+
+    // ---- playback mode (render endpoints)
+    bool render_ = false;
+    PlaybackSection pbSection_;
+    PlaybackChain pb_;
+    PlaybackParams pbParams_;
+    uint32_t pbSeq_ = 0;
+    bool pbSilent_ = true;           // last buffer was silent (filter state already cleared)
+    double qpcToSec_ = 0.0;
 };
 
 } // namespace gib

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="20.48" x2="0" y2="491.52"><stop offset="0" stop-color="#befaf5"/><stop offset="1" stop-color="#28c8be"/></linearGradient></defs>
+  <rect x="0.00" y="248.32" width="35.84" height="15.36" fill="#28c8be" fill-opacity="0.47"/>
+  <rect x="476.16" y="248.32" width="35.84" height="15.36" fill="#28c8be" fill-opacity="0.47"/>
+  <rect x="57.53" y="218.32" width="24.58" height="75.37" rx="12.29" fill="url(#g)"/>
+  <rect x="94.77" y="175.92" width="24.58" height="160.15" rx="12.29" fill="url(#g)"/>
+  <rect x="132.00" y="124.11" width="24.58" height="263.78" rx="12.29" fill="url(#g)"/>
+  <rect x="169.24" y="62.87" width="24.58" height="386.25" rx="12.29" fill="url(#g)"/>
+  <rect x="206.48" y="20.48" width="24.58" height="471.04" rx="12.29" fill="url(#g)"/>
+  <rect x="243.71" y="91.14" width="24.58" height="329.73" rx="12.29" fill="url(#g)"/>
+  <rect x="280.95" y="44.03" width="24.58" height="423.94" rx="12.29" fill="url(#g)"/>
+  <rect x="318.18" y="109.98" width="24.58" height="292.04" rx="12.29" fill="url(#g)"/>
+  <rect x="355.42" y="161.79" width="24.58" height="188.42" rx="12.29" fill="url(#g)"/>
+  <rect x="392.66" y="199.48" width="24.58" height="113.05" rx="12.29" fill="url(#g)"/>
+  <rect x="429.89" y="227.74" width="24.58" height="56.52" rx="12.29" fill="url(#g)"/>
+</svg>

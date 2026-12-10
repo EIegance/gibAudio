@@ -1,4 +1,5 @@
 #include "ui/App.h"
+#include "ui/Logo.h"
 #include "engine/ParamsIO.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
@@ -134,6 +135,18 @@ std::string describeChange(const EditState& a, const EditState& b) {
         else if (mod != module) sameModule = false;
         ++n;
     }
+    if (n == 0 && std::memcmp(&a.pb, &b.pb, sizeof(a.pb)) != 0) {
+        std::istringstream pa(serializePlayback(a.pb)), pbs(serializePlayback(b.pb));
+        std::string ka, kb, key;
+        int m = 0;
+        while (std::getline(pa, ka) && std::getline(pbs, kb))
+            if (ka != kb) {
+                if (m++ == 0) key = ka.substr(0, ka.find(' '));
+            }
+        if (m != 1) return "Playback EQ: " + std::to_string(std::max(m, 1)) + " changes";
+        if (key.rfind("pb.band", 0) == 0) return "Playback band " + key.substr(7);
+        return "Playback " + key.substr(3);
+    }
     if (n == 0) return "Preset selection";
     if (n == 1) return prettyKey(first);
     char buf[72];
@@ -156,8 +169,8 @@ size_t firstDiff(const VoiceParams& a, const VoiceParams& b) {
 }
 
 void vSeparator(ImDrawList* dl, float x, float y0, float y1) {
-    dl->AddLine(ImVec2(x, y0), ImVec2(x, y1), IM_COL32(0, 0, 0, 160));
-    dl->AddLine(ImVec2(x + 1.0f, y0), ImVec2(x + 1.0f, y1), IM_COL32(255, 255, 255, 18));
+    dl->AddLine(ImVec2(x, y0), ImVec2(x, y1), shade(160));
+    dl->AddLine(ImVec2(x + 1.0f, y0), ImVec2(x + 1.0f, y1), hl(18));
 }
 
 } // namespace
@@ -206,7 +219,34 @@ void App::pushMonitorParams() {
     sharedOwned_->params.write(m);
 }
 
+std::wstring App::apoGuidFor(const std::wstring& captureId) const {
+    const std::wstring id = captureId.empty() ? defaultCaptureId() : captureId;
+    if (id.empty()) return {};
+    const std::wstring g = endpointGuid(id);
+    for (const auto& e : apoEps_)
+        if (e.guid == g) return e.guid;
+    return {};
+}
+
+void App::notify(const std::string& text, double seconds) {
+    notice_ = text;
+    noticeUntil_ = time_ + seconds;
+}
+
 void App::restartEngine() {
+    // Never run the local chain on a mic the APO already processes: Windows hands us
+    // the APO's output, so the voice would go through the chain twice. Control the
+    // APO instead (LISTEN still lets you hear it on any output).
+    if (!apoMode_ && !useDemo_ && !opt_.demo) {
+        const std::wstring g = apoGuidFor(inId_);
+        if (!g.empty()) {
+            apoMode_ = true;
+            apoGuid_ = g;
+            markDirty();
+            notify("This mic already runs GibAudio system-wide (APO), so GibAudio now controls that instead of "
+                   "processing it a second time. Use LISTEN to hear yourself.");
+        }
+    }
     if (apoMode_) {
         engine_->stop();
         apo_.connect(apoGuid_);
@@ -218,7 +258,7 @@ void App::restartEngine() {
             apo_.setMonitor(true);
         }
         apoRetryT_ = 0.0;
-        useShared(apo_.connected() ? apo_.state() : sharedOwned_.get());
+        useShared(apo_.connected() ? apo_.state() : sharedApoWait_.get());
         return;
     }
     apo_.setMonitor(false);
@@ -348,6 +388,7 @@ void App::deviceCombo(const char* id, bool capture, float width) {
         for (const auto& d : list) {
             std::string label = d.name;
             if (!capture && looksVirtual(d.name)) label += "   [virtual input: apps can use it as a mic]";
+            if (capture && !apoGuidFor(d.id).empty()) label += "   [has the GibAudio APO: opens System-wide]";
             if (ImGui::Selectable(label.c_str(), !apoMode_ && !useDemo_ && d.id == cur)) {
                 cur = d.id;
                 if (capture) useDemo_ = false, apoMode_ = false;
@@ -376,8 +417,7 @@ void App::statusBar(float height) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
     const ImRect r(p0, ImVec2(p0.x + w, p0.y + height));
-    GradRect(dl, r.Min, r.Max, IM_COL32(30, 34, 42, 255), IM_COL32(22, 25, 31, 255), 6.0f * s);
-    dl->AddRect(r.Min, r.Max, IM_COL32(58, 64, 78, 255), 6.0f * s);
+    DrawChrome(dl, r, Chrome::StatusBar);
     const float fh = ImGui::GetFrameHeight();
     const float cy = std::floor(p0.y + (height - fh) * 0.5f);
     const float textY = std::floor(p0.y + (height - ImGui::GetFontSize()) * 0.5f);
@@ -526,7 +566,16 @@ void App::init(const Options& o) {
     useDemo_ = o.demo;
     refreshDevices();
     presets_.init();
+    pbScanPresets();
     if (o.persist) load();
+    if (opt_.debugOpen.rfind("playback", 0) == 0) page = 1;
+    if (opt_.debugOpen == "playback-preset" && !pbPresets_.empty()) {   // screenshots: first playback preset
+        PlaybackParams q = defaultPlaybackParams();
+        if (deserializePlayback(pbPresets_[0].text, q)) pb = q, pbPresetName_ = pbPresets_[0].name;
+        pbBand = 1;
+    }
+    pbSaved_ = pb;
+    if (o.style >= 0) setUiStyle(o.style);
     if (!o.overrides.empty()) deserializeParams(o.overrides, p);
     if (o.demo) useDemo_ = true, apoMode_ = false;
     if (o.apo && !apoEps_.empty()) {
@@ -537,16 +586,7 @@ void App::init(const Options& o) {
         bool found = false;
         for (auto& e : apoEps_) found |= e.guid == apoGuid_;
         apoMode_ = found;
-    } else if (!o.demo && !useDemo_) {
-        // The APO already processes that mic: running the local engine on it too would
-        // process the voice twice. Control the APO instead.
-        for (auto& e : apoEps_)
-            if ((!inId_.empty() && endpointGuid(inId_) == e.guid) || (inId_.empty() && o.persist && apoEps_.size() == 1)) {
-                apoMode_ = true;
-                apoGuid_ = e.guid;
-                break;
-            }
-    }
+    }   // a local mic that has the APO is switched to APO mode by restartEngine()
     shared_->params.write(p);
     base_ = prev_ = current();
     refreshPresetState();
@@ -578,6 +618,15 @@ void App::load() {
     const std::string text = ss.str();
     deserializeParams(text, p);
     const auto kv = parseKeyValues(text);
+    auto flag = [&](const char* key, int32_t& v) {
+        if (auto it = kv.find(key); it != kv.end()) v = it->second == "1";
+    };
+    flag("app.closetotray", closeToTray_);
+    flag("app.minimizetotray", minimizeToTray_);
+    flag("app.alwaysontop", alwaysOnTop_);
+    flag("app.starthidden", startHidden_);
+    if (auto it = kv.find("app.trayhint"); it != kv.end()) trayHintShown_ = it->second == "1";
+    if (auto it = kv.find("ui.style"); it != kv.end()) setUiStyle(std::atoi(it->second.c_str()));
     if (auto it = kv.find("device.input"); it != kv.end()) inId_ = wide(it->second);
     if (auto it = kv.find("device.output"); it != kv.end()) outId_ = wide(it->second);
     if (auto it = kv.find("device.demo"); it != kv.end()) useDemo_ = it->second == "1";
@@ -589,6 +638,11 @@ void App::load() {
     }
     if (auto it = kv.find("ui.module"); it != kv.end()) module = std::clamp(std::atoi(it->second.c_str()), 0, kNumModules - 1);
     if (auto it = kv.find("ui.presets.bytag"); it != kv.end()) groupByTag_ = it->second == "1";
+    if (auto it = kv.find("ui.page"); it != kv.end()) page = std::clamp(std::atoi(it->second.c_str()), 0, 1);
+    deserializePlayback(text, pb);
+    if (auto it = kv.find("pb.preset"); it != kv.end()) pbPresetName_ = it->second;
+    if (auto it = kv.find("pb.preset.user"); it != kv.end()) pbPresetUser_ = it->second == "1";
+    if (auto it = kv.find("pb.device"); it != kv.end() && !it->second.empty()) pbSelectDevice(wide(it->second));
     for (int c = 0; c < kNumPresetCats; ++c) {
         const std::string key = std::string("ui.preset.") + presetCatName(c);
         const auto name = kv.find(key);
@@ -608,12 +662,23 @@ void App::save() {
     f << "device.apo = " << (apoMode_ ? utf8(apoGuid_) : std::string()) << "\n";
     f << "monitor.output = " << utf8(monOutId_) << "\n";
     f << "monitor.gain = " << monGainDb_ << "\n";
-    f << "[ui]\nui.module = " << module << "\n";
+    f << "[app]\napp.closetotray = " << closeToTray_ << "\n";
+    f << "app.minimizetotray = " << minimizeToTray_ << "\n";
+    f << "app.alwaysontop = " << alwaysOnTop_ << "\n";
+    f << "app.starthidden = " << startHidden_ << "\n";
+    f << "app.trayhint = " << (trayHintShown_ ? 1 : 0) << "\n";
+    f << "[ui]\nui.style = " << uiStyle() << "\n";
+    f << "ui.module = " << module << "\n";
     f << "ui.presets.bytag = " << (groupByTag_ ? 1 : 0) << "\n";
     for (int c = 0; c < kNumPresetCats; ++c) {
         f << "ui.preset." << presetCatName(c) << " = " << sel_.name[c] << "\n";
         f << "ui.preset." << presetCatName(c) << ".user = " << (int)sel_.user[c] << "\n";
     }
+    f << "[playback]\nui.page = " << page << "\n";
+    f << "pb.device = " << utf8(pbGuid_) << "\n";
+    f << "pb.preset = " << pbPresetName_ << "\n";
+    f << "pb.preset.user = " << (pbPresetUser_ ? 1 : 0) << "\n";
+    f << serializePlayback(pb);
     f << "[voice]\n" << serializeParams(p);
     dirty_ = false;
 }
@@ -633,12 +698,15 @@ EditState App::current() const {
     EditState s;
     s.p = p;
     s.sel = sel_;
+    s.pb = pb;
     return s;
 }
 
 void App::setCurrent(const EditState& s) {
     p = s.p;
     sel_ = s.sel;
+    pb = s.pb;
+    pbBand = std::clamp(pbBand, 0, std::max(0, pb.numBands - 1));
     eqBand = std::clamp(eqBand, 0, kEqBands - 1);
     satBand = std::clamp(satBand, 0, std::max(0, p.sat.numBands - 1));
     shared_->params.write(p);
@@ -652,7 +720,14 @@ void App::undoFrameBegin(bool newClick) {
 void App::undoFrameEnd(bool held, bool wheel) {
     const EditState cur = current();
     if (cur != prev_) {
-        const size_t field = firstDiff(prev_.p, cur.p);
+        size_t field = firstDiff(prev_.p, cur.p);
+        if (std::memcmp(&prev_.p, &cur.p, sizeof(cur.p)) == 0) {   // playback page: offset into pb
+            const unsigned char* x = reinterpret_cast<const unsigned char*>(&prev_.pb);
+            const unsigned char* y = reinterpret_cast<const unsigned char*>(&cur.pb);
+            size_t i = 0;
+            while (i < sizeof(cur.pb) && x[i] == y[i]) ++i;
+            field = sizeof(VoiceParams) + (i & ~(size_t)3);
+        }
         const bool wheelNow = wheel && !held;
         if (gestureOpen_ && gestureWheel_ && (!wheelNow || field != gestureField_)) {
             // The wheel run on one parameter ended because something else changed: close it at the previous frame's state.
@@ -827,6 +902,7 @@ void App::frame(float dt) {
     ImGuiIO& io = ImGui::GetIO();
 
     undoFrameBegin(ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right));
+    pbTick();
 
     pollLearn();
 
@@ -858,11 +934,12 @@ void App::frame(float dt) {
     // ---- middle: IN meter | chain + module | OUT meter
     const float midY = origin.y + topH + gap;
     const float midH = full.y - topH - statusH - 2 * gap;
+    if (page == 1) {
+        playbackPage(*this, ImRect(ImVec2(origin.x, midY), ImVec2(origin.x + full.x, midY + midH)));
+    } else {
     auto meterPanel = [&](float x, const char* label, float db, float hold, float marker, ImU32 markerCol) {
         const ImRect r(ImVec2(x, midY), ImVec2(x + meterW, midY + midH));
-        dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + 2.0f * s), ImVec2(r.Max.x, r.Max.y + 2.0f * s), IM_COL32(0, 0, 0, 70), 7.0f * s);
-        GradRect(dl, r.Min, r.Max, col::panelHi, col::panelLo, 7.0f * s);
-        dl->AddRect(r.Min, r.Max, IM_COL32(58, 64, 78, 255), 7.0f * s);
+        DrawChrome(dl, r, Chrome::SidePanel);
         ImGui::SetCursorScreenPos(ImVec2(r.Min.x + 9.0f * s, r.Min.y + 8.0f * s));
         VMeter(label, db, hold, ImVec2(meterW - 18.0f * s, midH - 16.0f * s), marker, markerCol);
     };
@@ -884,15 +961,12 @@ void App::frame(float dt) {
     setAccent(ac);
     const ImRect mr(ImVec2(cx, midY + chainH + gap), ImVec2(cx + cw, midY + midH));
     const float headH = std::floor(46.0f * s);
-    dl->AddRectFilled(ImVec2(mr.Min.x, mr.Min.y + 2.0f * s), ImVec2(mr.Max.x, mr.Max.y + 3.0f * s), IM_COL32(0, 0, 0, 80), 8.0f * s);
-    GradRect(dl, mr.Min, mr.Max, IM_COL32(27, 30, 38, 255), IM_COL32(19, 21, 27, 255), 8.0f * s);
-    GradRect(dl, mr.Min, ImVec2(mr.Max.x, mr.Min.y + headH), mixCol(IM_COL32(44, 49, 61, 255), ac, 0.10f), IM_COL32(30, 34, 43, 255), 8.0f * s,
-             ImDrawFlags_RoundCornersTop);
-    dl->AddLine(ImVec2(mr.Min.x + 1.0f, mr.Min.y + headH), ImVec2(mr.Max.x - 1.0f, mr.Min.y + headH), col::borderDark);
-    dl->AddRect(mr.Min, mr.Max, IM_COL32(60, 67, 82, 255), 8.0f * s);
-    dl->PushClipRect(mr.Min, ImVec2(mr.Max.x, mr.Min.y + 3.0f * s), true);
-    dl->AddRectFilled(mr.Min, ImVec2(mr.Max.x, mr.Min.y + 12.0f * s), ac, 8.0f * s);
-    dl->PopClipRect();
+    {
+        ChromeState cst;
+        cst.accent = ac;
+        cst.headerH = headH;
+        DrawChrome(dl, mr, Chrome::ModuleFrame, cst);
+    }
 
     ImGui::SetCursorScreenPos(ImVec2(mr.Min.x + 12.0f * s, mr.Min.y + 3.0f * s));
     ImGui::BeginChild("##modhead", ImVec2(mr.GetWidth() - 24.0f * s, headH - 3.0f * s), ImGuiChildFlags_None,
@@ -917,6 +991,7 @@ void App::frame(float dt) {
     ImGui::PopID();
     ImGui::EndChild();
 
+    }   // page
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + full.y - statusH));
     statusBar(statusH);
     setAccent(col::accent);
@@ -933,21 +1008,15 @@ void App::frame(float dt) {
 void App::logo(ImVec2 pos, float h) {
     const float s = S();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float sz = 28.0f * s;
-    const ImVec2 a(pos.x, std::floor(pos.y + (h - sz) * 0.5f)), b(a.x + sz, a.y + sz);
-    dl->AddRectFilled(ImVec2(a.x, a.y + 1.5f * s), ImVec2(b.x, b.y + 1.5f * s), IM_COL32(0, 0, 0, 110), 7.0f * s);
-    GradRect(dl, a, b, IM_COL32(86, 234, 214, 255), IM_COL32(28, 150, 150, 255), 7.0f * s);
-    // A little waveform: five bars.
-    static const float bars[5] = {0.28f, 0.62f, 0.95f, 0.5f, 0.24f};
-    for (int i = 0; i < 5; ++i) {
-        const float x = a.x + sz * (0.2f + 0.15f * (float)i), hh = sz * 0.34f * bars[i];
-        dl->AddLine(ImVec2(x, a.y + sz * 0.5f - hh), ImVec2(x, a.y + sz * 0.5f + hh), IM_COL32(8, 30, 34, 235), 2.4f * s);
-    }
+    const float sz = std::floor(30.0f * s);
+    const ImVec2 a(pos.x, std::floor(pos.y + (h - sz) * 0.5f));
+    const ImU32 ac = col::accent;
+    DrawLogoMark(dl, a, sz, mixCol(ac, col::white, uiStyleIsLight() ? 0.15f : 0.6f), ac, withAlpha(ac, 120));
     ImGui::PushFont(fontTitle());
     const float ty = std::floor(pos.y + (h - ImGui::GetFontSize()) * 0.5f - 1.0f * s);
-    const float x = b.x + 9.0f * s;
+    const float x = a.x + sz + 8.0f * s;
     dl->AddText(ImVec2(x, ty), col::accent, "gib");
-    dl->AddText(ImVec2(x + ImGui::CalcTextSize("gib").x, ty), col::white, "Audio");
+    dl->AddText(ImVec2(x + ImGui::CalcTextSize("gib").x, ty), col::text, "Audio");
     ImGui::PopFont();
 }
 
@@ -957,10 +1026,7 @@ void App::topBar(float height) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
     const ImRect r(p0, ImVec2(p0.x + w, p0.y + height));
-    dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + 2.0f * s), ImVec2(r.Max.x, r.Max.y + 2.0f * s), IM_COL32(0, 0, 0, 80), 8.0f * s);
-    GradRect(dl, r.Min, r.Max, IM_COL32(44, 49, 61, 255), IM_COL32(27, 30, 38, 255), 8.0f * s);
-    dl->AddRect(r.Min, r.Max, IM_COL32(64, 71, 87, 255), 8.0f * s);
-    dl->AddLine(ImVec2(r.Min.x + 8.0f * s, r.Min.y + 1.0f), ImVec2(r.Max.x - 8.0f * s, r.Min.y + 1.0f), IM_COL32(255, 255, 255, 22));
+    DrawChrome(dl, r, Chrome::TopBar);
 
     logo(ImVec2(p0.x + 12.0f * s, p0.y), height);
 
@@ -971,6 +1037,24 @@ void App::topBar(float height) {
     vSeparator(dl, x, p0.y + 9.0f * s, p0.y + height - 9.0f * s);
     x += 14.0f * s;
 
+    // ---- page: mic chain | playback EQ
+    {
+        static const char* const kPages[] = {"MIC", "PLAYBACK"};
+        ImGui::SetCursorScreenPos(ImVec2(x, cy));
+        int pg = page;
+        if (Segmented("##page", &pg, kPages, 2, 176.0f * s)) {
+            page = pg;
+            markDirty();
+        }
+        Tip("MIC: the voice chain on your microphone.\nPLAYBACK: an EQ on your headphones or speakers (replaces Peace / Equalizer APO).");
+        x = ImGui::GetItemRectMax().x + 14.0f * s;
+        vSeparator(dl, x, p0.y + 9.0f * s, p0.y + height - 9.0f * s);
+        x += 14.0f * s;
+    }
+    char tip[160];
+    IconButtonStyle st;
+    st.size = bs;
+    if (page == 0) {
     // ---- chain presets
     ImGui::PushFont(fontSmallBold());
     dl->AddText(ImVec2(x, std::floor(p0.y + (height - ImGui::GetFontSize()) * 0.5f)), col::textDim, "PRESET");
@@ -978,17 +1062,15 @@ void App::topBar(float height) {
     ImGui::PopFont();
     const float rightBlock = 150.0f * s;                          // help + bypass
     const float editBlock = 2 * bs + 4.0f * s + 44.0f * s + 110.0f * s;   // undo, redo, reset all + separators
-    const float nameW = std::clamp(r.Max.x - rightBlock - editBlock - x - 3 * (bs + 4.0f * s) - 30.0f * s, 160.0f * s, 380.0f * s);
+    const float nameW = std::clamp(r.Max.x - rightBlock - editBlock - x - 3 * (bs + 4.0f * s) - 30.0f * s, 160.0f * s, 340.0f * s);
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     presetBrowser(kCatChain, nameW);
     x = ImGui::GetItemRectMax().x + 14.0f * s;
     vSeparator(dl, x, p0.y + 9.0f * s, p0.y + height - 9.0f * s);
     x += 14.0f * s;
+    }
 
     // ---- undo / redo / reset all
-    char tip[160];
-    IconButtonStyle st;
-    st.size = bs;
     st.enabled = history_.canUndo();
     if (st.enabled) std::snprintf(tip, sizeof(tip), "Undo: %s  (Ctrl+Z)\n%d step%s available", history_.undoLabel(), (int)history_.undoCount(),
                                   history_.undoCount() == 1 ? "" : "s");
@@ -1005,7 +1087,7 @@ void App::topBar(float height) {
     vSeparator(dl, x, p0.y + 9.0f * s, p0.y + height - 9.0f * s);
     x += 14.0f * s;
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
-    if (TextButton("Reset all", Icon::Reset, "Reset all modules to their defaults (asks first; can be undone).")) openResetAll_ = true;
+    if (page == 0 && TextButton("Reset all", Icon::Reset, "Reset all modules to their defaults (asks first; can be undone).")) openResetAll_ = true;
     if (opt_.debugOpen == "resetall" && frameNo_ == 10) openResetAll_ = true;
     if (opt_.debugOpen == "knobedit" && frameNo_ == 10) DebugEditKnob("RATIO");
 
@@ -1017,28 +1099,36 @@ void App::topBar(float height) {
         ImGui::InvisibleButton("##bypass", ImVec2(bypassW, bs));
         const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
         if (ImGui::IsItemClicked()) {
-            p.bypassAll = !p.bypassAll;
-            commit();
+            if (page == 1) pb.enabled = !pb.enabled;
+            else {
+                p.bypassAll = !p.bypassAll;
+                commit();
+            }
         }
         const ImRect br(ImVec2(x, cy), ImVec2(x + bypassW, cy + bs));
-        const bool on = p.bypassAll != 0;
-        dl->AddRectFilled(ImVec2(br.Min.x, br.Min.y + 1.0f), ImVec2(br.Max.x, br.Max.y + 1.5f), IM_COL32(0, 0, 0, 90), 5.0f * s);
-        if (on) GradRect(dl, br.Min, br.Max, IM_COL32(214, 66, 78, 255), IM_COL32(150, 36, 48, 255), 5.0f * s);
-        else GradRect(dl, br.Min, br.Max, held ? IM_COL32(30, 34, 42, 255) : hov ? IM_COL32(64, 71, 87, 255) : IM_COL32(50, 56, 69, 255),
-                      IM_COL32(33, 37, 46, 255), 5.0f * s);
-        dl->AddRect(br.Min, br.Max, on ? IM_COL32(255, 150, 156, 200) : IM_COL32(255, 255, 255, 24), 5.0f * s);
+        const bool on = page == 1 ? pb.enabled == 0 : p.bypassAll != 0;
+        dl->AddRectFilled(ImVec2(br.Min.x, br.Min.y + 1.0f), ImVec2(br.Max.x, br.Max.y + 1.5f), shade(90), 5.0f * s);
+        if (on) GradRect(dl, br.Min, br.Max, col::dangerHi, col::dangerLo, 5.0f * s);
+        else GradRect(dl, br.Min, br.Max, held ? col::btnHeld : hov ? col::btnHover : col::btnHi,
+                      col::btnLo, 5.0f * s);
+        dl->AddRect(br.Min, br.Max, on ? col::dangerRim : hl(24), 5.0f * s);
         DrawIcon(dl, Icon::Power, ImVec2(std::floor(br.Min.x + 17.0f * s) + 0.5f, std::floor(br.GetCenter().y) + 0.5f), 17.0f * s,
-                 on ? col::white : col::textDim);
+                 on ? col::onDanger : col::textDim);
         ImGui::PushFont(fontBold());
-        dl->AddText(ImVec2(br.Min.x + 31.0f * s, std::floor(br.Min.y + (bs - ImGui::GetFontSize()) * 0.5f)), on ? col::white : col::text, "BYPASS");
+        dl->AddText(ImVec2(br.Min.x + 31.0f * s, std::floor(br.Min.y + (bs - ImGui::GetFontSize()) * 0.5f)), on ? col::onDanger : col::text, "BYPASS");
         ImGui::PopFont();
-        Tip(on ? "Bypassed: your raw mic passes through untouched. Click to process again."
-               : "Bypass the whole chain to compare with your raw mic.", false);
+        if (page == 1) Tip(on ? "Playback EQ is off: you hear the device unprocessed. Click to turn it back on."
+                              : "Turn the playback EQ off to compare.", false);
+        else Tip(on ? "Bypassed: your raw mic passes through untouched. Click to process again."
+                    : "Bypass the whole chain to compare with your raw mic.", false);
     }
     x -= bs + 10.0f * s;
-    ImGui::SetCursorScreenPos(ImVec2(x, cy));
+    ImGui::SetCursorScreenPos(ImVec2(x - bs - 2.0f * s, cy));
     st.framed = false;
     st.enabled = true;
+    if (IconButton("##settings", Icon::Gear, "Settings: look, tray, start with Windows", st)) openSettings_ = true;
+    if (opt_.debugOpen == "settings" && frameNo_ == 10) openSettings_ = true;
+    ImGui::SetCursorScreenPos(ImVec2(x, cy));
     IconButton("##help", Icon::Help,
                "GibAudio processes your mic through the chain below, left to right:\n"
                "Input > Denoise > Gate > EQ > Compressor > Color > Output.\n\n"
@@ -1204,7 +1294,7 @@ void App::presetPopup(int cat, float width) {
 
     int hovered = -1, pick = -1;
     const float rowH = ImGui::GetFontSize() + 9.0f * s;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, toVec4(col::plotBg));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, toVec4(col::well));
     ImGui::BeginChild("##list", ImVec2(0, 12.0f * rowH), ImGuiChildFlags_Borders);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     int shown = 0;
@@ -1333,7 +1423,7 @@ void App::modals() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f * s, 16.0f * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, toVec4(IM_COL32(30, 34, 43, 255)));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, toVec4(col::modal));
 
     // ---- Save preset
     if (openSave_) {
@@ -1419,9 +1509,199 @@ void App::modals() {
         }
         ImGui::EndPopup();
     }
+    settingsModal();
     setAccent(col::accent);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
+}
+
+// ====================================================================================
+// SETTINGS:  look (UI style) | window & tray | startup
+// ====================================================================================
+
+namespace {
+constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunValue[] = L"GibAudio";
+
+std::wstring startupCommand() {
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    return std::wstring(L"\"") + exe + L"\" --autostart";
+}
+std::wstring readRunValue() {
+    wchar_t buf[1024] = {};
+    DWORD bytes = sizeof(buf) - sizeof(wchar_t);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr, buf, &bytes) != ERROR_SUCCESS) return {};
+    return buf;
+}
+} // namespace
+
+bool App::startupEnabled() { return !readRunValue().empty(); }
+
+bool App::setStartupEnabled(bool on) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+    LSTATUS r;
+    if (on) {
+        const std::wstring cmd = startupCommand();
+        r = RegSetValueExW(k, kRunValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
+    } else {
+        r = RegDeleteValueW(k, kRunValue);
+        if (r == ERROR_FILE_NOT_FOUND) r = ERROR_SUCCESS;
+    }
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS;
+}
+
+void App::refreshStartupPath() {
+    const std::wstring cur = readRunValue();
+    if (!cur.empty() && cur != startupCommand()) setStartupEnabled(true);
+}
+
+void App::setTrayHintShown() {
+    trayHintShown_ = true;
+    markDirty();
+}
+
+void App::toggleBypass() {
+    beginAction();
+    p.bypassAll = !p.bypassAll;
+    commit();
+    endAction(p.bypassAll ? "Bypass on" : "Bypass off");
+}
+
+void App::backgroundTick(float dt) {
+    time_ += dt;
+    if (apoMode_) apoTick();
+    pollLearn();
+    pbTick();
+    if (dirty_ && opt_.persist && time_ - dirtyAt_ > 2.0) save();
+}
+
+static void drawNotice(const std::string& text, double left) {
+    const float s = ImGui::GetIO().FontGlobalScale * 1.0f;
+    (void)s;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float sc = ImGui::GetFontSize() / 15.0f;
+    const float w = std::min(620.0f * sc, vp->WorkSize.x - 40.0f * sc);
+    ImGui::PushFont(fontSmall());
+    const ImVec2 ts = ImGui::CalcTextSize(text.c_str(), nullptr, false, w - 28.0f * sc);
+    const float h = ts.y + 20.0f * sc;
+    const ImVec2 a(std::floor(vp->WorkPos.x + (vp->WorkSize.x - w) * 0.5f), std::floor(vp->WorkPos.y + vp->WorkSize.y - 60.0f * sc - h));
+    const int alpha = (int)(255.0 * std::clamp(left / 0.6, 0.0, 1.0));
+    dl->AddRectFilled(ImVec2(a.x, a.y + 3.0f * sc), ImVec2(a.x + w, a.y + h + 3.0f * sc), shade(alpha / 3), 8.0f * sc);
+    dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), withAlpha(col::panel2, alpha), 8.0f * sc);
+    dl->AddRect(a, ImVec2(a.x + w, a.y + h), withAlpha(col::accent, alpha), 8.0f * sc, 0, 1.5f * sc);
+    dl->AddText(nullptr, 0.0f, ImVec2(a.x + 14.0f * sc, a.y + 10.0f * sc), withAlpha(col::text, alpha), text.c_str(), nullptr, w - 28.0f * sc);
+    ImGui::PopFont();
+}
+
+void App::settingsModal() {
+    if (time_ < noticeUntil_ && !notice_.empty()) drawNotice(notice_, noticeUntil_ - time_);
+    const float s = S();
+    if (openSettings_) {
+        openSettings_ = false;
+        startupOn_ = startupEnabled() ? 1 : 0;
+        ImGui::OpenPopup("##settings");
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(700.0f * s, 0));
+    if (!ImGui::BeginPopupModal("##settings", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+        return;
+    setAccent(col::accent);
+    bool changed = false;
+    const float colW = ImGui::GetContentRegionAvail().x;
+    auto heading = [&](const char* t) {
+        ImGui::Dummy(ImVec2(0, 6.0f * s));
+        ImGui::PushFont(fontSmallBold());
+        ImGui::TextColored(toVec4(accent()), "%s", t);
+        ImGui::PopFont();
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x, a.y), ImVec2(a.x + colW, a.y), col::border);
+        ImGui::Dummy(ImVec2(0, 4.0f * s));
+    };
+    auto note = [&](const char* t) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + colW);
+        ImGui::PushFont(fontSmall());
+        ImGui::TextColored(toVec4(col::textDim), "%s", t);
+        ImGui::PopFont();
+        ImGui::PopTextWrapPos();
+    };
+    const float toggleW = 330.0f * s;
+    auto option = [&](const char* label, int32_t* v, const char* tip, const char* hint) {
+        const bool c = Toggle(label, v, tip, toggleW);
+        if (hint) {
+            ImGui::SameLine(0, 14.0f * s);
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushFont(fontSmall());
+            ImGui::TextColored(toVec4(col::textFaint), "%s", hint);
+            ImGui::PopFont();
+        }
+        return c;
+    };
+
+    ImGui::PushFont(fontTitle());
+    ImGui::TextUnformatted("Settings");
+    ImGui::PopFont();
+
+    // ---- look
+    heading("LOOK");
+    note("Pick the style you like. It changes only how GibAudio looks; your sound is untouched.");
+    ImGui::Dummy(ImVec2(0, 2.0f * s));
+    const int n = uiStyleCount();
+    const float cardW = std::floor((colW - 8.0f * s * 2) / 3.0f), cardH = 76.0f * s;
+    for (int i = 0; i < n; ++i) {
+        if (i % 3) ImGui::SameLine(0, 8.0f * s);
+        ImGui::PushID(i);
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        const bool sel = uiStyle() == i;
+        if (ImGui::InvisibleButton("##style", ImVec2(cardW, cardH)) && !sel) {
+            setUiStyle(i);
+            changed = true;
+        }
+        const bool hov = ImGui::IsItemHovered();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 b(a.x + cardW, a.y + cardH);
+        dl->AddRectFilled(a, b, sel ? withAlpha(col::accent, 40) : hov ? col::panel3 : col::panel2, 6.0f * s);
+        dl->AddRect(a, b, sel ? col::accent : col::border, 6.0f * s, 0, sel ? 2.0f * s : 1.0f);
+        ImGui::PushFont(fontBold());
+        dl->AddText(ImVec2(a.x + 10.0f * s, a.y + 8.0f * s), sel ? col::accent : col::text, uiStyleName(i));
+        ImGui::PopFont();
+        ImGui::PushFont(fontSmall());
+        dl->AddText(nullptr, 0.0f, ImVec2(a.x + 10.0f * s, a.y + 30.0f * s), col::textDim, uiStyleDescription(i), nullptr, cardW - 20.0f * s);
+        ImGui::PopFont();
+        if (sel) DrawIcon(dl, Icon::Check, ImVec2(b.x - 16.0f * s, a.y + 16.0f * s), 14.0f * s, col::accent);
+        ImGui::PopID();
+    }
+
+    // ---- window
+    heading("WINDOW");
+    changed |= option("Close to tray", &closeToTray_,
+                      "The close button hides GibAudio to the notification area (next to the clock) instead of quitting.\n"
+                      "Quit from the tray icon's menu.", "the X button keeps GibAudio running");
+    changed |= option("Minimize to tray", &minimizeToTray_, "Minimizing hides the window from the taskbar; the tray icon brings it back.", nullptr);
+    changed |= option("Always on top", &alwaysOnTop_, "Keep the GibAudio window above other windows.", nullptr);
+
+    // ---- startup
+    heading("STARTUP");
+    if (option("Start with Windows", &startupOn_, "Start GibAudio automatically when you sign in to Windows.", nullptr)) {
+        if (!setStartupEnabled(startupOn_ != 0)) startupOn_ = startupEnabled() ? 1 : 0;
+    }
+    ImGui::BeginDisabled(!startupOn_);
+    changed |= option("Start hidden in the tray", &startHidden_, "When started with Windows, stay in the tray instead of opening the window.", nullptr);
+    ImGui::EndDisabled();
+    note(apoMode_ ? "Your mic is processed by the system-wide APO: that keeps working even when GibAudio is closed. "
+                    "GibAudio only needs to run to change settings or to LISTEN."
+                  : "In this mode the sound is processed inside GibAudio, so it has to be running (the tray is enough) "
+                    "for your mic to be processed.");
+
+    ImGui::Dummy(ImVec2(0, 10.0f * s));
+    const float bw = 120.0f * s;
+    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - bw);
+    if (TextButton("Done", Icon::None, nullptr, bw, true) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (changed) markDirty();
+    ImGui::EndPopup();
 }
 
 // ====================================================================================
@@ -1442,7 +1722,7 @@ void App::chainStrip(float h) {
     for (int m = 0; m < kNumModules; ++m) {
         const ImVec2 pos(origin.x + (float)m * (w + arrowW), origin.y);
         const ImU32 mc = moduleColor(m);
-        if (m) DrawIcon(dl, Icon::Next, ImVec2(pos.x - arrowW * 0.5f, pos.y + h * 0.5f), 13.0f * s, IM_COL32(110, 120, 138, 255));
+        if (m) DrawIcon(dl, Icon::Next, ImVec2(pos.x - arrowW * 0.5f, pos.y + h * 0.5f), 13.0f * s, col::iconDim);
         ImGui::SetCursorScreenPos(pos);
         ImGui::PushID(m);
         ImGui::SetNextItemAllowOverlap();
@@ -1457,15 +1737,14 @@ void App::chainStrip(float h) {
         if (hov && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", kModules[m].summary);
 
         const ImRect r(pos, ImVec2(pos.x + w, pos.y + h));
-        const float rnd = 6.0f * s;
-        dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + 2.0f * s), ImVec2(r.Max.x, r.Max.y + 2.0f * s), IM_COL32(0, 0, 0, 70), rnd);
-        if (sel) GradRect(dl, r.Min, r.Max, mixCol(IM_COL32(52, 58, 72, 255), mc, 0.16f), mixCol(IM_COL32(32, 36, 45, 255), mc, 0.06f), rnd);
-        else GradRect(dl, r.Min, r.Max, hov ? IM_COL32(44, 49, 61, 255) : IM_COL32(36, 40, 50, 255), IM_COL32(24, 27, 34, 255), rnd);
-        // colored top edge
-        dl->PushClipRect(r.Min, ImVec2(r.Max.x, r.Min.y + 3.0f * s), true);
-        dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + 12.0f * s), withAlpha(mc, sel ? 255 : on ? 150 : 60), rnd);
-        dl->PopClipRect();
-        dl->AddRect(r.Min, r.Max, sel ? withAlpha(mc, 230) : IM_COL32(60, 67, 82, 255), rnd, 0, sel ? 1.6f * s : 1.0f);
+        {
+            ChromeState cst;
+            cst.accent = mc;
+            cst.selected = sel;
+            cst.hovered = hov;
+            cst.on = on;
+            DrawChrome(dl, r, Chrome::ChainCard, cst);
+        }
 
         const float tx = pos.x + 38.0f * s;
         ImGui::PushFont(fontBold());

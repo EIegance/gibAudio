@@ -18,6 +18,7 @@ namespace {
 
 float S() { return ImGui::GetFontSize() / 15.0f; }
 float gapPx() { return std::floor(8.0f * S()); }
+int glowA(int a) { return std::clamp((int)((float)a * spec().glow + 0.5f), 0, 255); }
 // Height of a control panel that holds one row of knobs.
 float ctrlRowH() { return PanelHeaderH() + KnobSize().y + std::floor(14.0f * S()); }
 // Width of a control panel that holds n knobs.
@@ -119,6 +120,7 @@ float recentMax(const App& a, float seconds, float HistoryEntry::*field) {
 void drawScope(ImDrawList* dl, const ImRect& r, const LatestRing<float, kScopeSize>& ring, ImU32 color, float fs) {
     static std::vector<float> buf(kScopeSize);
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     PlotFrame(dl, r);
     dl->PushClipRect(r.Min, r.Max, true);
     const float cy = std::floor(r.GetCenter().y) + 0.5f, half = r.GetHeight() * 0.5f - 6 * s;
@@ -163,6 +165,7 @@ void drawScope(ImDrawList* dl, const ImRect& r, const LatestRing<float, kScopeSi
 
 void inputView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& in = a.p.input;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImRect area = contentArea();
@@ -248,6 +251,7 @@ void inputView(App& a) {
 
 void denoiseView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& d = a.p.denoise;
     auto& tel = a.shared().tel;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -268,7 +272,7 @@ void denoiseView(App& a) {
     const DbAxis ax{r.Min.y + grH + 14 * s, r.Max.y - 18 * s, -100.0f, -10.0f};
     dbGrid(dl, ImRect(ImVec2(r.Min.x, ax.y0), r.Max), ax, 20.0f, true);
     const float grTop = r.Min.y + 16 * s, grBot = r.Min.y + grH;
-    dl->AddLine(ImVec2(r.Min.x, grBot + 6 * s), ImVec2(r.Max.x, grBot + 6 * s), IM_COL32(255, 255, 255, 30));
+    dl->AddLine(ImVec2(r.Min.x, grBot + 6 * s), ImVec2(r.Max.x, grBot + 6 * s), hl(30));
     const bool active = d.enabled && d.learned;
     float prevX = 0, prevFloorY = 0;
     ImGui::PushFont(fontTiny());
@@ -280,25 +284,25 @@ void denoiseView(App& a) {
         const float level = tel.denoiseBandDb[b].load(std::memory_order_relaxed);
         const float gain = active ? tel.denoiseGainDb[b].load(std::memory_order_relaxed) : 0.0f;
         // column background
-        dl->AddRectFilled(ImVec2(x0, ax.y0), ImVec2(x1, ax.y1), IM_COL32(255, 255, 255, 6), 2 * s);
+        dl->AddRectFilled(ImVec2(x0, ax.y0), ImVec2(x1, ax.y1), hl(6), 2 * s);
         // live level
         if (level > ax.dbMin && (active || a.learning()))
-            GradRect(dl, ImVec2(x0, ax.toY(std::min(level, ax.dbMax))), ImVec2(x1, ax.y1), IM_COL32(170, 182, 204, 120), IM_COL32(120, 132, 154, 50));
+            GradRect(dl, ImVec2(x0, ax.toY(std::min(level, ax.dbMax))), ImVec2(x1, ax.y1), withAlpha(col::level, 120), withAlpha(col::levelLo, 50));
         if (d.learned) {
             const float fy = std::floor(ax.toY(std::clamp(d.floorDb[b], ax.dbMin, ax.dbMax))) + 0.5f;
             const float my = std::floor(ax.toY(std::clamp(d.floorDb[b] + d.marginDb, ax.dbMin, ax.dbMax))) + 0.5f;
             dl->AddRectFilled(ImVec2(x0, fy), ImVec2(x1, ax.y1), withAlpha(ac, 34));                       // noise
             dl->AddRectFilled(ImVec2(x0, my), ImVec2(x1, fy), withAlpha(ac, 14));                          // margin
-            DashedHLine(dl, x0, x1, my, withAlpha(ac, 150), 1.0f * s);
-            dl->AddLine(ImVec2(x0, fy), ImVec2(x1, fy), ac, 2.0f * s);
+            DashedHLine(dl, x0, x1, my, withAlpha(ac, 150), 1.0f * lw);
+            dl->AddLine(ImVec2(x0, fy), ImVec2(x1, fy), ac, 2.0f * lw);
             if (b) dl->AddLine(ImVec2(prevX, prevFloorY), ImVec2(x0, fy), withAlpha(ac, 110), 1.0f * s);
             prevX = x1;
             prevFloorY = fy;
         }
         // reduction, hanging from the top
         const float gh = std::clamp(-gain / 24.0f, 0.0f, 1.0f) * (grBot - grTop);
-        dl->AddRectFilled(ImVec2(x0, grTop), ImVec2(x1, grBot), IM_COL32(255, 255, 255, 6), 2 * s);
-        if (gh > 0.5f) GradRect(dl, ImVec2(x0, grTop), ImVec2(x1, grTop + gh), IM_COL32(255, 176, 96, 255), IM_COL32(230, 120, 50, 255));
+        dl->AddRectFilled(ImVec2(x0, grTop), ImVec2(x1, grBot), hl(6), 2 * s);
+        if (gh > 0.5f) GradRect(dl, ImVec2(x0, grTop), ImVec2(x1, grTop + gh), col::warmHi, col::warmLo);
         char t[16];
         if (gain < -0.05f) {
             std::snprintf(t, sizeof(t), "%.1f", gain);
@@ -331,7 +335,7 @@ void denoiseView(App& a) {
         float lx = prR.Max.x;
         PanelLegend(dl, prR, lx, withAlpha(ac, 120), "floor + sensitivity (dashed)");
         PanelLegend(dl, prR, lx, ac, "learned noise floor");
-        PanelLegend(dl, prR, lx, IM_COL32(170, 182, 204, 170), "live level");
+        PanelLegend(dl, prR, lx, withAlpha(col::level, 170), "live level");
     }
 
     // ---- learn
@@ -351,11 +355,11 @@ void denoiseView(App& a) {
             PlotFrame(dl, br);
             GradRect(dl, ImVec2(br.Min.x + 2 * s, br.Min.y + 2 * s), ImVec2(br.Min.x + 2 * s + (br.GetWidth() - 4 * s) * pr, br.Max.y - 2 * s),
                      mixCol(ac, col::white, 0.15f), mixCol(ac, col::bg, 0.35f), 3 * s);
-            PlotFrameBorder(dl, br);
             char t[48];
             std::snprintf(t, sizeof(t), "Listening...  %.0f %%", pr * 100.0f);
             const ImVec2 ts = ImGui::CalcTextSize(t);
             dl->AddText(ImVec2(std::floor(br.GetCenter().x - ts.x * 0.5f), std::floor(br.GetCenter().y - ts.y * 0.5f)), col::white, t);
+            PlotFrameBorder(dl, br);
             ImGui::Dummy(br.GetSize());
         } else if (TextButton(d.learned ? "Learn noise again" : "Learn noise", Icon::Learn,
                               "Measures 4 seconds of your room's background noise. Stay quiet while it runs.", w, true)) {
@@ -445,6 +449,7 @@ void denoiseView(App& a) {
 
 void gateView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& g = a.p.gate;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImRect area = contentArea();
@@ -471,13 +476,13 @@ void gateView(App& a) {
     // closed regions
     for (int c = 0; c < cols; ++c)
         if (cs[(size_t)c].valid && !cs[(size_t)c].open)
-            dl->AddRectFilled(ImVec2(r.Min.x + (float)c * cw, r.Min.y), ImVec2(r.Min.x + (float)(c + 1) * cw + 1, r.Max.y), IM_COL32(238, 82, 92, 24));
+            dl->AddRectFilled(ImVec2(r.Min.x + (float)c * cw, r.Min.y), ImVec2(r.Min.x + (float)(c + 1) * cw + 1, r.Max.y), withAlpha(col::closed, 24));
     dbGrid(dl, r, ax, 12.0f, true);
     // input (what the gate hears) as a filled area
     for (int c = 0; c < cols; ++c)
         if (cs[(size_t)c].valid)
             dl->AddRectFilled(ImVec2(r.Min.x + (float)c * cw, ax.toY(cs[(size_t)c].det)), ImVec2(r.Min.x + (float)(c + 1) * cw + 0.5f, r.Max.y),
-                              IM_COL32(150, 165, 188, 72));
+                              withAlpha(col::mic, spec().lightScreens ? 110 : 72));
     // output level + gate gain lines
     static std::vector<ImVec2> outPts, gainPts;
     outPts.clear();
@@ -488,8 +493,8 @@ void gateView(App& a) {
         outPts.emplace_back(x, ax.toY(cs[(size_t)c].out));
         gainPts.emplace_back(x, ax.toY(cs[(size_t)c].gain));
     }
-    if (outPts.size() > 1) dl->AddPolyline(outPts.data(), (int)outPts.size(), IM_COL32(242, 245, 250, 210), 0, 1.4f * s);
-    if (gainPts.size() > 1) dl->AddPolyline(gainPts.data(), (int)gainPts.size(), IM_COL32(88, 222, 128, 180), 0, 1.4f * s);
+    if (outPts.size() > 1) dl->AddPolyline(outPts.data(), (int)outPts.size(), withAlpha(col::white, 210), 0, 1.4f * lw);
+    if (gainPts.size() > 1) dl->AddPolyline(gainPts.data(), (int)gainPts.size(), withAlpha(col::open, spec().lightScreens ? 230 : 180), 0, 1.4f * lw);
 
     // threshold lines (draggable)
     const float yOpen = ax.toY(g.thresholdDb), yClose = ax.toY(g.thresholdDb - g.hysteresisDb);
@@ -508,15 +513,15 @@ void gateView(App& a) {
     }
     const bool hiOpen = near == 1 || drag == 1, hiClose = near == 2 || drag == 2;
     dl->AddRectFilled(ImVec2(r.Min.x, yOpen), ImVec2(r.Max.x, yClose), withAlpha(ac, 14));
-    dl->AddLine(ImVec2(r.Min.x, yOpen), ImVec2(r.Max.x, yOpen), ac, (hiOpen ? 3.0f : 2.0f) * s);
-    DashedHLine(dl, r.Min.x, r.Max.x, yClose, withAlpha(ac, 180), (hiClose ? 2.5f : 1.5f) * s);
+    dl->AddLine(ImVec2(r.Min.x, yOpen), ImVec2(r.Max.x, yOpen), ac, (hiOpen ? 3.0f : 2.0f) * lw);
+    DashedHLine(dl, r.Min.x, r.Max.x, yClose, withAlpha(ac, 180), (hiClose ? 2.5f : 1.5f) * lw);
     // grips at the right edge
     for (int k = 0; k < 2; ++k) {
         const float y = k == 0 ? yOpen : yClose;
         const bool hi = k == 0 ? hiOpen : hiClose;
         const ImRect gr(ImVec2(r.Max.x - 16 * s, y - 7 * s), ImVec2(r.Max.x - 4 * s, y + 7 * s));
         dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : ac, 3 * s);
-        for (float o : {-2.5f, 0.0f, 2.5f}) dl->AddLine(ImVec2(gr.Min.x + 3 * s, y + o * s), ImVec2(gr.Max.x - 3 * s, y + o * s), IM_COL32(10, 12, 16, 200));
+        for (float o : {-2.5f, 0.0f, 2.5f}) dl->AddLine(ImVec2(gr.Min.x + 3 * s, y + o * s), ImVec2(gr.Max.x - 3 * s, y + o * s), withAlpha(col::onAccent, 200));
     }
     char b[64];
     ImGui::PushFont(fontSmallBold());
@@ -524,7 +529,7 @@ void gateView(App& a) {
     ImVec2 ts = ImGui::CalcTextSize(b);
     // dark chip behind each label so the traces passing underneath never cut through the text
     auto chip = [&](ImVec2 tp, ImU32 colr) {
-        dl->AddRectFilled(ImVec2(tp.x - 4 * s, tp.y), ImVec2(tp.x + ts.x + 4 * s, tp.y + ts.y + 1 * s), IM_COL32(10, 12, 16, 215), 3 * s);
+        dl->AddRectFilled(ImVec2(tp.x - 4 * s, tp.y), ImVec2(tp.x + ts.x + 4 * s, tp.y + ts.y + 1 * s), withAlpha(col::plotBg, 215), 3 * s);
         dl->AddText(tp, colr, b);
     };
     chip(ImVec2(std::floor(r.Max.x - ts.x - 24 * s), std::floor(yOpen - ts.y - 4 * s)), ac);
@@ -533,14 +538,14 @@ void gateView(App& a) {
     chip(ImVec2(std::floor(r.Max.x - ts.x - 24 * s), std::floor(yClose + 4 * s)), withAlpha(ac, 230));
     ImGui::PopFont();
     dl->PopClipRect();
+    PlotFrameBorder(dl, r);
     {
         float lx = actR.Max.x;
-        PanelLegend(dl, actR, lx, IM_COL32(238, 82, 92, 130), "gate closed");
-        PanelLegend(dl, actR, lx, IM_COL32(88, 222, 128, 220), "gate gain");
-        PanelLegend(dl, actR, lx, IM_COL32(242, 245, 250, 230), "output level");
-        PanelLegend(dl, actR, lx, IM_COL32(150, 165, 188, 190), "mic level (what the gate hears)");
+        PanelLegend(dl, actR, lx, withAlpha(col::closed, 130), "gate closed");
+        PanelLegend(dl, actR, lx, withAlpha(col::open, 220), "gate gain");
+        PanelLegend(dl, actR, lx, withAlpha(col::white, 230), "output level");
+        PanelLegend(dl, actR, lx, withAlpha(col::mic, 190), "mic level (what the gate hears)");
     }
-    PlotFrameBorder(dl, r);
     if (hov && !drag && !near && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         ImGui::SetTooltip("Drag the OPEN (solid) or CLOSE (dashed) line.\nThe gate opens when your level rises above OPEN\nand closes once it stays below CLOSE for the hold time.");
 
@@ -560,8 +565,8 @@ void gateView(App& a) {
         const bool open = (last.flags & 1) != 0;
         const ImU32 lc = open ? col::open : col::closed;
         const ImRect lamp(dc.Min, ImVec2(dc.Max.x, dc.Min.y + 26 * s));
-        dl->AddRectFilled(lamp.Min, lamp.Max, withAlpha(lc, 46), 4 * s);
-        dl->AddRect(lamp.Min, lamp.Max, withAlpha(lc, 200), 4 * s);
+        dl->AddRectFilled(lamp.Min, lamp.Max, withAlpha(lc, 46), uiRound(4 * s));
+        dl->AddRect(lamp.Min, lamp.Max, withAlpha(lc, 200), uiRound(4 * s));
         ImGui::PushFont(fontBold());
         const char* t = open ? "OPEN" : "CLOSED";
         const ImVec2 sz = ImGui::CalcTextSize(t);
@@ -636,6 +641,7 @@ void gateView(App& a) {
 
 void eqView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& eq = a.p.eq;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
@@ -670,8 +676,8 @@ void eqView(App& a) {
         post.emplace_back(x, yp);
         dl->AddRectFilledMultiColor(ImVec2(x, yp), ImVec2(x + step, r.Max.y), withAlpha(ac, 46), withAlpha(ac, 46), withAlpha(ac, 8), withAlpha(ac, 8));
     }
-    dl->AddPolyline(pre.data(), (int)pre.size(), IM_COL32(170, 180, 200, 80), 0, 1.0f * s);
-    dl->AddPolyline(post.data(), (int)post.size(), withAlpha(ac, 170), 0, 1.2f * s);
+    dl->AddPolyline(pre.data(), (int)pre.size(), withAlpha(col::level, spec().lightScreens ? 130 : 80), 0, 1.0f * lw);
+    dl->AddPolyline(post.data(), (int)post.size(), withAlpha(ac, 170), 0, 1.2f * lw);
 
     // band curves + total
     BiquadCoeffs cf[Equalizer::kMaxSections];
@@ -695,13 +701,13 @@ void eqView(App& a) {
                 dl->AddQuadFilled(ImVec2(pts[k].x, y0), pts[k], pts[k + 1], ImVec2(pts[k + 1].x, y0), bandColor(i, 44));
             dl->Flags = fl;
         }
-        dl->AddPolyline(pts.data(), (int)pts.size(), bandColor(i, sel ? 210 : 95), 0, 1.2f * s);
+        dl->AddPolyline(pts.data(), (int)pts.size(), bandColor(i, sel ? 210 : 95), 0, 1.2f * lw);
     }
     pts.clear();
     for (float x = r.Min.x; x <= r.Max.x; x += step)
         pts.emplace_back(x, eqAx.toY(std::clamp((float)Equalizer::responseDb(eq, fs, fx.toFreq(x)), -30.0f, 30.0f)));
-    if (eq.enabled) dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(255, 255, 255, 40), 0, 5.0f * s);   // glow
-    dl->AddPolyline(pts.data(), (int)pts.size(), eq.enabled ? col::white : col::textDim, 0, 2.2f * s);
+    if (eq.enabled && spec().glow > 0.0f) dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(spec().lightScreens ? ac : IM_COL32_WHITE, glowA(40)), 0, 5.0f * lw);   // glow
+    dl->AddPolyline(pts.data(), (int)pts.size(), eq.enabled ? col::white : col::textDim, 0, 2.2f * lw);
 
     // nodes
     auto nodePos = [&](int i) {
@@ -773,18 +779,18 @@ void eqView(App& a) {
         const ImVec2 np = nodePos(i);
         const float rad = (i == hot || i == drag ? 10.0f : 8.5f) * s;
         if (b.enabled) {
-            dl->AddCircleFilled(ImVec2(np.x, np.y + 1.5f * s), rad + 1 * s, IM_COL32(0, 0, 0, 120), 24);
+            dl->AddCircleFilled(ImVec2(np.x, np.y + 1.5f * s), rad + 1 * s, shade(120), 24);
             dl->AddCircleFilled(np, rad, bandColor(i), 24);
-            dl->AddCircle(np, rad, IM_COL32(255, 255, 255, 90), 24, 1.0f * s);
+            dl->AddCircle(np, rad, hl(90), 24, 1.0f * s);
         } else {
-            dl->AddCircleFilled(np, rad, IM_COL32(20, 23, 29, 230), 24);
+            dl->AddCircleFilled(np, rad, withAlpha(col::panelLo, 230), 24);
             dl->AddCircle(np, rad, bandColor(i, 180), 24, 1.5f * s);
         }
         if (i == a.eqBand) dl->AddCircle(np, rad + 3.5f * s, col::white, 24, 1.5f * s);
         char n[4];
         std::snprintf(n, sizeof(n), "%d", i + 1);
         const ImVec2 ts = ImGui::CalcTextSize(n);
-        dl->AddText(ImVec2(std::floor(np.x - ts.x * 0.5f), std::floor(np.y - ts.y * 0.5f)), b.enabled ? IM_COL32(10, 12, 16, 255) : col::text, n);
+        dl->AddText(ImVec2(std::floor(np.x - ts.x * 0.5f), std::floor(np.y - ts.y * 0.5f)), b.enabled ? col::onAccent : col::text, n);
     }
     ImGui::PopFont();
     if (hov && hot >= 0 && drag < 0) {
@@ -855,14 +861,14 @@ void eqView(App& a) {
             const bool sel = i == a.eqBand, on = eq.bands[i].enabled != 0;
             const ImRect cr(cp, ImVec2(cp.x + cwid, cp.y + chh));
             const ImU32 bc = bandColor(i);
-            if (on) GradRect(dl, cr.Min, cr.Max, mixCol(col::panel3, bc, sel ? 0.85f : 0.4f), mixCol(col::panel2, bc, sel ? 0.6f : 0.22f), 5 * s);
-            else GradRect(dl, cr.Min, cr.Max, chov ? col::panel3 : col::panel2, col::panelLo, 5 * s);
-            dl->AddRect(cr.Min, cr.Max, sel ? col::white : on ? withAlpha(bc, 170) : IM_COL32(255, 255, 255, 24), 5 * s, 0, sel ? 1.6f * s : 1.0f);
+            if (on) GradRect(dl, cr.Min, cr.Max, mixCol(col::panel3, bc, sel ? 0.85f : 0.4f), mixCol(col::panel2, bc, sel ? (spec().light ? 0.8f : 0.6f) : 0.22f), uiRound(5 * s));
+            else GradRect(dl, cr.Min, cr.Max, chov ? col::panel3 : col::panel2, spec().light ? col::btnLo : col::panelLo, uiRound(5 * s));
+            dl->AddRect(cr.Min, cr.Max, sel ? col::white : on ? withAlpha(bc, 170) : hl(24), uiRound(5 * s), 0, sel ? 1.6f * s : 1.0f);
             char n[4];
             std::snprintf(n, sizeof(n), "%d", i + 1);
             const ImVec2 ts = ImGui::CalcTextSize(n);
             dl->AddText(ImVec2(std::floor(cr.GetCenter().x - ts.x * 0.5f), std::floor(cr.GetCenter().y - ts.y * 0.5f)),
-                        on ? (sel ? IM_COL32(10, 12, 16, 255) : col::white) : col::textFaint, n);
+                        on ? (sel ? col::onAccent : col::white) : col::textFaint, n);
             if (chov && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 const EqBand& b = eq.bands[i];
                 ImGui::PushFont(io.Fonts->Fonts[0]);
@@ -959,6 +965,7 @@ void eqView(App& a) {
 
 void compView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& c = a.p.comp;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImRect area = contentArea();
@@ -988,10 +995,10 @@ void compView(App& a) {
     if (lev) {
         const float xf = X(c.floorDb), xt = X(c.upThresholdDb);
         // protected noise zone: hatched
-        dl->AddRectFilled(tr.Min, ImVec2(xf, tr.Max.y), IM_COL32(238, 82, 92, 20));
+        dl->AddRectFilled(tr.Min, ImVec2(xf, tr.Max.y), withAlpha(col::closed, 20));
         dl->PushClipRect(tr.Min, ImVec2(xf, tr.Max.y), true);
         for (float o = -tr.GetHeight(); o < xf - tr.Min.x; o += 9 * s)
-            dl->AddLine(ImVec2(tr.Min.x + o, tr.Max.y), ImVec2(tr.Min.x + o + tr.GetHeight(), tr.Min.y), IM_COL32(238, 82, 92, 26));
+            dl->AddLine(ImVec2(tr.Min.x + o, tr.Max.y), ImVec2(tr.Min.x + o + tr.GetHeight(), tr.Min.y), withAlpha(col::closed, 26));
         dl->PopClipRect();
         // leveling window
         dl->AddRectFilledMultiColor(ImVec2(xf, tr.Min.y), ImVec2(xt, tr.Max.y), withAlpha(col::boost, 40), withAlpha(col::boost, 40), withAlpha(col::boost, 12),
@@ -1001,13 +1008,13 @@ void compView(App& a) {
             const ImVec2 ts = ImGui::CalcTextSize(t);
             if (ts.x < x1 - x0 - 4 * s) dl->AddText(ImVec2(std::floor((x0 + x1 - ts.x) * 0.5f), tr.Min.y + 5 * s), colr, t);
         };
-        zoneLabel(tr.Min.x, xf, c.belowRatio > 1.0f && c.belowRangeDb > 0.0f ? "QUIET SOUNDS PUSHED DOWN" : "PROTECTED NOISE ZONE", "NOISE", IM_COL32(244, 130, 138, 230));
+        zoneLabel(tr.Min.x, xf, c.belowRatio > 1.0f && c.belowRangeDb > 0.0f ? "QUIET SOUNDS PUSHED DOWN" : "PROTECTED NOISE ZONE", "NOISE", withAlpha(col::closedSoft, 230));
         zoneLabel(xf, xt, "LEVELING WINDOW", "LEVEL", col::boost);
     }
     for (float d = lo; d <= 0.0f; d += 10.0f) {
         const bool major = std::fmod(-d, 20.0f) < 0.5f;
-        dl->AddLine(ImVec2(std::floor(X(d)) + 0.5f, tr.Min.y), ImVec2(std::floor(X(d)) + 0.5f, tr.Max.y), major ? col::grid : IM_COL32(255, 255, 255, 7));
-        dl->AddLine(ImVec2(tr.Min.x, std::floor(Y(d)) + 0.5f), ImVec2(tr.Max.x, std::floor(Y(d)) + 0.5f), major ? col::grid : IM_COL32(255, 255, 255, 7));
+        dl->AddLine(ImVec2(std::floor(X(d)) + 0.5f, tr.Min.y), ImVec2(std::floor(X(d)) + 0.5f, tr.Max.y), major ? col::grid : withAlpha(col::grid, (int)(col::grid >> 24) / 2));
+        dl->AddLine(ImVec2(tr.Min.x, std::floor(Y(d)) + 0.5f), ImVec2(tr.Max.x, std::floor(Y(d)) + 0.5f), major ? col::grid : withAlpha(col::grid, (int)(col::grid >> 24) / 2));
         if (major && d > lo && d < 0.0f) {
             char b[8];
             std::snprintf(b, sizeof(b), "%.0f", d);
@@ -1034,9 +1041,9 @@ void compView(App& a) {
             dl->AddQuadFilled(u0, pts[k], pts[k + 1], u1, boost ? withAlpha(col::boost, 60) : withAlpha(col::warm, 60));
         }
         dl->Flags = fl;
-        dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(ac, 50), 0, 6.0f * s);
+        if (spec().glow > 0.0f) dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(ac, glowA(50)), 0, 6.0f * lw);
     }
-    dl->AddPolyline(pts.data(), (int)pts.size(), c.enabled ? col::white : col::textDim, 0, 2.2f * s);
+    dl->AddPolyline(pts.data(), (int)pts.size(), c.enabled ? col::white : col::textDim, 0, 2.2f * lw);
 
     // handles: threshold point, leveler floor + target lines
     static int drag = 0;   // 1 threshold, 2 floor, 3 target
@@ -1062,34 +1069,34 @@ void compView(App& a) {
     if (lev) {
         auto handle = [&](float db, ImU32 colr, const char* name, bool hi, bool dashed, float labelY) {
             const float x = std::floor(X(db)) + 0.5f;
-            if (dashed) DashedVLine(dl, x, tr.Min.y, tr.Max.y, colr, (hi ? 2.5f : 1.5f) * s);
-            else dl->AddLine(ImVec2(x, tr.Min.y), ImVec2(x, tr.Max.y), colr, (hi ? 2.5f : 1.5f) * s);
+            if (dashed) DashedVLine(dl, x, tr.Min.y, tr.Max.y, colr, (hi ? 2.5f : 1.5f) * lw);
+            else dl->AddLine(ImVec2(x, tr.Min.y), ImVec2(x, tr.Max.y), colr, (hi ? 2.5f : 1.5f) * lw);
             const ImRect gr(ImVec2(x - 6 * s, tr.Max.y - 40 * s), ImVec2(x + 6 * s, tr.Max.y - 20 * s));
             dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : colr, 3 * s);
-            for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), IM_COL32(10, 12, 16, 200));
+            for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), withAlpha(col::onAccent, 200));
             char b[40];
             std::snprintf(b, sizeof(b), "%s %.0f dB", name, db);
             const ImVec2 ts = ImGui::CalcTextSize(b);
             const float lx = x + 9 * s + ts.x < tr.Max.x ? x + 9 * s : x - 9 * s - ts.x;
-            dl->AddRectFilled(ImVec2(lx - 3 * s, labelY - 1 * s), ImVec2(lx + ts.x + 3 * s, labelY + ts.y + 1 * s), IM_COL32(9, 11, 14, 200), 2 * s);
+            dl->AddRectFilled(ImVec2(lx - 3 * s, labelY - 1 * s), ImVec2(lx + ts.x + 3 * s, labelY + ts.y + 1 * s), withAlpha(col::plotBg, 200), 2 * s);
             dl->AddText(ImVec2(lx, labelY), colr, b);
         };
-        handle(c.floorDb, IM_COL32(244, 120, 128, 255), "FLOOR", near == 2 || drag == 2, true, tr.Max.y - 37 * s);
+        handle(c.floorDb, col::closedSoft, "FLOOR", near == 2 || drag == 2, true, tr.Max.y - 37 * s);
         handle(c.upThresholdDb, col::boost, "TARGET", near == 3 || drag == 3, false, tr.Max.y - 56 * s);
     }
     {
-        DashedVLine(dl, std::floor(tp.x) + 0.5f, tr.Min.y, tr.Max.y, withAlpha(col::warm, 120), 1.0f * s);
+        DashedVLine(dl, std::floor(tp.x) + 0.5f, tr.Min.y, tr.Max.y, withAlpha(col::warm, 120), 1.0f * lw);
         char b[40];
         std::snprintf(b, sizeof(b), "THRESHOLD %.0f dB", c.thresholdDb);
         const ImVec2 ts = ImGui::CalcTextSize(b);
         const float lx = tp.x - 8 * s - ts.x > tr.Min.x + 30 * s ? tp.x - 8 * s - ts.x : tp.x + 10 * s;
         const float lyy = std::max(tr.Min.y + 20 * s, tp.y - 22 * s);
-        dl->AddRectFilled(ImVec2(lx - 3 * s, lyy - 1 * s), ImVec2(lx + ts.x + 3 * s, lyy + ts.y + 1 * s), IM_COL32(9, 11, 14, 200), 2 * s);
+        dl->AddRectFilled(ImVec2(lx - 3 * s, lyy - 1 * s), ImVec2(lx + ts.x + 3 * s, lyy + ts.y + 1 * s), withAlpha(col::plotBg, 200), 2 * s);
         dl->AddText(ImVec2(lx, lyy), col::warm, b);
     }
     ImGui::PopFont();
     const bool hiT = near == 1 || drag == 1;
-    dl->AddCircleFilled(ImVec2(tp.x, tp.y + 1.5f * s), (hiT ? 8.5f : 7.0f) * s, IM_COL32(0, 0, 0, 130), 20);
+    dl->AddCircleFilled(ImVec2(tp.x, tp.y + 1.5f * s), (hiT ? 8.5f : 7.0f) * s, shade(130), 20);
     dl->AddCircleFilled(tp, (hiT ? 7.5f : 6.0f) * s, col::white, 20);
     dl->AddCircle(tp, (hiT ? 7.5f : 6.0f) * s, col::warm, 20, 2.0f * s);
     const float inNow = recentMax(a, 0.06f, &HistoryEntry::compInDb);
@@ -1122,8 +1129,8 @@ void compView(App& a) {
         }
         const float gr = grMin < -0.05f ? grMin : grMax;
         const ImRect rd(gm.Min, ImVec2(gm.Max.x, gm.Min.y + 30 * s));
-        dl->AddRectFilled(rd.Min, rd.Max, col::plotBg, 4 * s);
-        dl->AddRect(rd.Min, rd.Max, IM_COL32(255, 255, 255, 20), 4 * s);
+        dl->AddRectFilled(rd.Min, rd.Max, col::well, uiRound(4 * s));
+        dl->AddRect(rd.Min, rd.Max, spec().hairline ? col::wellBorder : hl(20), uiRound(4 * s));
         char b[16];
         std::snprintf(b, sizeof(b), "%+.1f", std::fabs(gr) < 0.05f ? 0.0f : gr);
         ImGui::PushFont(fontBold());
@@ -1132,18 +1139,18 @@ void compView(App& a) {
                     gr < -0.05f ? col::warm : gr > 0.05f ? col::boost : col::textDim, b);
         ImGui::PopFont();
         const ImRect bar(ImVec2(gm.Min.x + 2 * s, rd.Max.y + 12 * s), ImVec2(gm.Min.x + std::floor(gm.GetWidth() * 0.42f), gm.Max.y - 6 * s));
-        PlotFrame(dl, bar);
+        PlotFrame(dl, bar, PlotKind::Screen);
         const DbAxis gx{bar.Min.y + 3 * s, bar.Max.y - 3 * s, -24.0f, 24.0f};
         const float y0 = std::floor(gx.toY(0)) + 0.5f;
-        if (gr < -0.05f) GradRect(dl, ImVec2(bar.Min.x + 2 * s, y0), ImVec2(bar.Max.x - 2 * s, gx.toY(std::max(gr, -24.0f))), IM_COL32(255, 176, 96, 255), IM_COL32(230, 120, 50, 255));
-        if (gr > 0.05f) GradRect(dl, ImVec2(bar.Min.x + 2 * s, gx.toY(std::min(gr, 24.0f))), ImVec2(bar.Max.x - 2 * s, y0), IM_COL32(130, 210, 255, 255), IM_COL32(70, 150, 230, 255));
+        if (gr < -0.05f) GradRect(dl, ImVec2(bar.Min.x + 2 * s, y0), ImVec2(bar.Max.x - 2 * s, gx.toY(std::max(gr, -24.0f))), col::warmHi, col::warmLo);
+        if (gr > 0.05f) GradRect(dl, ImVec2(bar.Min.x + 2 * s, gx.toY(std::min(gr, 24.0f))), ImVec2(bar.Max.x - 2 * s, y0), col::boostHi, col::boostLo);
         dl->AddLine(ImVec2(bar.Min.x, y0), ImVec2(bar.Max.x, y0), col::white, 1.0f);
-        PlotFrameBorder(dl, bar);
+        PlotFrameBorder(dl, bar, PlotKind::Screen);
         ImGui::PushFont(fontTiny());
         for (float d = -24.0f; d <= 24.0f; d += 6.0f) {
             const float yy = std::floor(gx.toY(d)) + 0.5f;
             const bool major = std::fmod(std::fabs(d), 12.0f) < 0.5f;
-            dl->AddLine(ImVec2(bar.Max.x + 2 * s, yy), ImVec2(bar.Max.x + (major ? 7 : 4.5f) * s, yy), IM_COL32(255, 255, 255, major ? 90 : 45));
+            dl->AddLine(ImVec2(bar.Max.x + 2 * s, yy), ImVec2(bar.Max.x + (major ? 7 : 4.5f) * s, yy), hl(major ? 90 : 45));
             if (major) {
                 std::snprintf(b, sizeof(b), d == 0.0f ? "0" : "%+.0f", d);
                 ts = ImGui::CalcTextSize(b);
@@ -1162,7 +1169,7 @@ void compView(App& a) {
         float lx = hR.Max.x;
         PanelLegend(dl, hR, lx, col::warm, "reduction");
         PanelLegend(dl, hR, lx, col::boost, "boost");
-        PanelLegend(dl, hR, lx, IM_COL32(170, 182, 204, 190), "level into the compressor");
+        PanelLegend(dl, hR, lx, withAlpha(col::level, 190), "level into the compressor");
     }
     {
         const float stripH = std::floor(hc.GetHeight() * 0.30f);
@@ -1178,7 +1185,7 @@ void compView(App& a) {
         dl->PushClipRect(lr.Min, lr.Max, true);
         const DbAxis lvl{lr.Min.y + 4 * s, lr.Max.y, -80.0f, 0.0f};
         if (lev) {
-            dl->AddRectFilled(ImVec2(lr.Min.x, lvl.toY(c.floorDb)), lr.Max, IM_COL32(238, 82, 92, 16));
+            dl->AddRectFilled(ImVec2(lr.Min.x, lvl.toY(c.floorDb)), lr.Max, withAlpha(col::closed, 16));
             dl->AddRectFilled(ImVec2(lr.Min.x, lvl.toY(c.upThresholdDb)), ImVec2(lr.Max.x, lvl.toY(c.floorDb)), withAlpha(col::boost, 18));
         }
         dbGrid(dl, lr, lvl, 20.0f, true);
@@ -1186,21 +1193,21 @@ void compView(App& a) {
             const Column& k = cs[(size_t)i];
             if (!k.valid || k.compIn <= -120) continue;
             const float x = lr.Min.x + (float)i * cw;
-            dl->AddRectFilledMultiColor(ImVec2(x, lvl.toY(k.compIn)), ImVec2(x + cw + 0.5f, lr.Max.y), IM_COL32(170, 182, 204, 110), IM_COL32(170, 182, 204, 110),
-                                        IM_COL32(120, 132, 154, 40), IM_COL32(120, 132, 154, 40));
+            dl->AddRectFilledMultiColor(ImVec2(x, lvl.toY(k.compIn)), ImVec2(x + cw + 0.5f, lr.Max.y), withAlpha(col::level, 110), withAlpha(col::level, 110),
+                                        withAlpha(col::levelLo, 40), withAlpha(col::levelLo, 40));
         }
         ImGui::PushFont(fontTiny());
         auto hline = [&](float db, ImU32 colr, const char* name, bool dashed, bool labelBelow) {
             const float y = std::floor(lvl.toY(db)) + 0.5f;
-            if (dashed) DashedHLine(dl, lr.Min.x, lr.Max.x, y, colr, 1.2f * s);
-            else dl->AddLine(ImVec2(lr.Min.x, y), ImVec2(lr.Max.x, y), colr, 1.2f * s);
+            if (dashed) DashedHLine(dl, lr.Min.x, lr.Max.x, y, colr, 1.2f * lw);
+            else dl->AddLine(ImVec2(lr.Min.x, y), ImVec2(lr.Max.x, y), colr, 1.2f * lw);
             const ImVec2 ts = ImGui::CalcTextSize(name);
             dl->AddText(ImVec2(lr.Max.x - ts.x - 6 * s, labelBelow ? y + 2 * s : y - ts.y - 1 * s), colr, name);
         };
         hline(c.thresholdDb, col::warm, "THRESHOLD", false, false);
         if (lev) {
             hline(c.upThresholdDb, col::boost, "TARGET", false, true);   // below its line: never collides with THRESHOLD's label
-            hline(c.floorDb, IM_COL32(244, 120, 128, 255), "FLOOR", true, false);
+            hline(c.floorDb, col::closedSoft, "FLOOR", true, false);
         }
         ImGui::PopFont();
         dl->PopClipRect();
@@ -1223,10 +1230,10 @@ void compView(App& a) {
             const Column& k = cs[(size_t)i];
             if (!k.valid) continue;
             const float x = gr.Min.x + (float)i * cw;
-            if (k.gr < -0.05f) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + cw + 0.5f, gx.toY(std::max(k.gr, -24.0f))), IM_COL32(255, 160, 64, 220));
-            if (k.boost > 0.05f) dl->AddRectFilled(ImVec2(x, gx.toY(std::min(k.boost, 24.0f))), ImVec2(x + cw + 0.5f, y0), IM_COL32(96, 190, 255, 220));
+            if (k.gr < -0.05f) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + cw + 0.5f, gx.toY(std::max(k.gr, -24.0f))), withAlpha(col::warm, 220));
+            if (k.boost > 0.05f) dl->AddRectFilled(ImVec2(x, gx.toY(std::min(k.boost, 24.0f))), ImVec2(x + cw + 0.5f, y0), withAlpha(col::boost, 220));
         }
-        dl->AddLine(ImVec2(gr.Min.x, y0), ImVec2(gr.Max.x, y0), IM_COL32(255, 255, 255, 90));
+        dl->AddLine(ImVec2(gr.Min.x, y0), ImVec2(gr.Max.x, y0), hl(90));
         ImGui::PopFont();
         dl->PopClipRect();
         PlotFrameBorder(dl, gr);
@@ -1304,6 +1311,7 @@ void compView(App& a) {
 
 void colorView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& sp = a.p.sat;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
@@ -1340,7 +1348,7 @@ void colorView(App& a) {
     static std::vector<ImVec2> post, pts;
     post.clear();
     for (float x = r.Min.x; x < r.Max.x; x += 2.0f) post.emplace_back(x, spAx.toY(a.postSpec.levelDb(fx.toFreq(x), fx.toFreq(x + 2))));
-    dl->AddPolyline(post.data(), (int)post.size(), IM_COL32(226, 232, 242, 130), 0, 1.3f * s);
+    dl->AddPolyline(post.data(), (int)post.size(), withAlpha(col::text, 130), 0, 1.3f * lw);
     for (int b = 0; b < sp.numBands; ++b) {
         const SatBand& sb = sp.bands[b];
         char t[48];
@@ -1385,14 +1393,14 @@ void colorView(App& a) {
     for (int k = 0; k < sp.numBands - 1; ++k) {
         const float x = std::floor(fx.toX(sp.crossoverHz[k])) + 0.5f;
         const bool hi = k == hot || k == drag;
-        dl->AddLine(ImVec2(x, r.Min.y), ImVec2(x, r.Max.y), hi ? col::white : IM_COL32(255, 255, 255, 140), (k == drag ? 2.5f : 1.5f) * s);
+        dl->AddLine(ImVec2(x, r.Min.y), ImVec2(x, r.Max.y), hi ? col::white : hl(140), (k == drag ? 2.5f : 1.5f) * s);
         const ImRect gr(ImVec2(x - 6 * s, r.GetCenter().y - 11 * s), ImVec2(x + 6 * s, r.GetCenter().y + 11 * s));
-        dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : IM_COL32(200, 206, 218, 255), 3 * s);
-        for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), IM_COL32(10, 12, 16, 200));
+        dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : col::grip, 3 * s);
+        for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), withAlpha(col::onAccent, 200));
         const std::string f = formatFreq(sp.crossoverHz[k]);
         const ImVec2 ts = ImGui::CalcTextSize(f.c_str());
         const ImVec2 lp(x + 10 * s, r.GetCenter().y - ts.y * 0.5f);
-        dl->AddRectFilled(ImVec2(lp.x - 3 * s, lp.y - 1 * s), ImVec2(lp.x + ts.x + 3 * s, lp.y + ts.y + 1 * s), IM_COL32(9, 11, 14, 200), 2 * s);
+        dl->AddRectFilled(ImVec2(lp.x - 3 * s, lp.y - 1 * s), ImVec2(lp.x + ts.x + 3 * s, lp.y + ts.y + 1 * s), withAlpha(col::plotBg, 200), 2 * s);
         dl->AddText(lp, col::text, f.c_str());
     }
     ImGui::PopFont();
@@ -1431,8 +1439,8 @@ void colorView(App& a) {
             const float y = (Saturator::shape((SatStyle)sb.style, v * drive, sb.bias) - off) * g;
             pts.emplace_back(X(v), Y(v + (y - v) * sb.mix));
         }
-        if (sb.enabled) dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(bc, 60), 0, 6.0f * s);
-        dl->AddPolyline(pts.data(), (int)pts.size(), sb.enabled ? bc : col::textDim, 0, 2.2f * s);
+        if (sb.enabled && spec().glow > 0.0f) dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(bc, glowA(60)), 0, 6.0f * lw);
+        dl->AddPolyline(pts.data(), (int)pts.size(), sb.enabled ? bc : col::textDim, 0, 2.2f * lw);
         ImGui::PushFont(fontTiny());
         dl->AddText(ImVec2(cr.Max.x - ImGui::CalcTextSize("in").x - 5 * s, Y(0) + 2 * s), col::textFaint, "in");
         dl->AddText(ImVec2(X(0) + 4 * s, cr.Min.y + 4 * s), col::textFaint, "out");
@@ -1585,6 +1593,7 @@ void colorView(App& a) {
 
 void outputView(App& a) {
     const float s = S();
+    [[maybe_unused]] const float lw = s * spec().line;
     auto& o = a.p.output;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImRect area = contentArea();
@@ -1608,7 +1617,7 @@ void outputView(App& a) {
         else std::snprintf(b, sizeof(b), "-inf");
         ImGui::PushFont(fontBig());
         const ImVec2 ts = ImGui::CalcTextSize(b);
-        const ImU32 pc = a.outHold > -0.3f ? col::closed : a.outHold > -6.0f ? IM_COL32(242, 204, 82, 255) : col::open;
+        const ImU32 pc = a.outHold > -0.3f ? col::closed : a.outHold > -6.0f ? spec().meterY : col::open;
         dl->AddText(ImVec2(std::floor(rd.GetCenter().x - ts.x * 0.5f - 14 * s), std::floor(rd.GetCenter().y - ts.y * 0.5f)), pc, b);
         ImGui::PopFont();
         dl->AddText(ImVec2(std::floor(rd.GetCenter().x + ts.x * 0.5f - 8 * s), rd.GetCenter().y - 2 * s), col::textDim, "dB");

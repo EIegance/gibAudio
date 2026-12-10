@@ -31,6 +31,9 @@ while you game.
   noisy room, whisper, vintage, telephone...) plus teaching presets for every module,
   and your own presets. Undo/redo (Ctrl+Z / Ctrl+Y) for every change, reset per knob,
   module or everything, and typed values ("1.2k", "-3 db").
+- **Settings** (gear icon): several UI styles to pick from, close/minimize to the tray,
+  always on top, and *Start with Windows* (optionally hidden in the tray). The tray
+  icon's menu opens the window, toggles Bypass or quits.
 - **Color**: 1–6 band saturation (Warm Tube, Tape, Tube Drive, Soft Clip, Hard
   Clip, Foldback) with drive/bias/mix per band, phase-compensated Linkwitz-Riley
   crossovers, Off/2x/4x oversampling and auto gain. The live CPU readout shows what
@@ -81,6 +84,9 @@ GibAudioApoSetup.exe uninstall {endpoint-guid} # restores the previous effect se
 
 Then open `GibAudio.exe`. It finds the installed APO and controls it live. Settings
 are stored in `%ProgramData%\GibAudio\endpoints\` and apply from boot, even without the UI.
+GibAudio never runs its own chain on a mic that already has the APO (that would process
+your voice twice): picking that mic switches to controlling the APO, and **LISTEN** plays
+the processed mic on any output.
 
 - Unsigned APOs need `DisableProtectedAudioDG = 1` (Equalizer APO sets this too).
 - Apps that use exclusive mode or kernel streaming (e.g. Voicemeeter's **KS** driver

@@ -15,7 +15,10 @@
 //                          (append -tag to the preset ones for the "By tag" grouping)
 //   --size <W>x<H>         initial window size in unscaled pixels (default 1440x880)
 //   --selftest <log.txt>   run the undo/redo/reset/preset/value-parsing checks, write a log, exit (code 0 = all passed)
+//   --style <n>            UI style index (overrides the saved one)
+//   --autostart            started by Windows at sign-in ("Start with Windows"): may start hidden in the tray
 #include "ui/App.h"
+#include "ui/Logo.h"
 #include "ui/Theme.h"
 
 #include <windows.h>
@@ -44,6 +47,149 @@ ComPtr<ID3D11RenderTargetView> g_rtv;
 UINT g_resizeW = 0, g_resizeH = 0;
 float g_dpiScale = 1.0f;
 bool g_dpiChanged = false;
+
+// ---- tray
+constexpr UINT WM_TRAY = WM_APP + 1;
+enum : UINT { kCmdOpen = 1, kCmdSettings, kCmdBypass, kCmdQuit };
+gib::ui::App* g_app = nullptr;
+bool g_quitting = false;
+bool g_trayOn = false;
+UINT g_taskbarCreated = 0;
+NOTIFYICONDATAW g_nid{};
+HICON g_iconBig = nullptr, g_iconSmall = nullptr;
+
+// App icon drawn in code (teal tile with level bars) until the real logo lands.
+HICON makeAppIcon(int size) {
+    BITMAPV5HEADER bh{};
+    bh.bV5Size = sizeof(bh);
+    bh.bV5Width = size;
+    bh.bV5Height = -size;
+    bh.bV5Planes = 1;
+    bh.bV5BitCount = 32;
+    bh.bV5Compression = BI_BITFIELDS;
+    bh.bV5RedMask = 0x00FF0000;
+    bh.bV5GreenMask = 0x0000FF00;
+    bh.bV5BlueMask = 0x000000FF;
+    bh.bV5AlphaMask = 0xFF000000;
+    void* bits = nullptr;
+    HDC dc = GetDC(nullptr);
+    HBITMAP color = CreateDIBSection(dc, reinterpret_cast<BITMAPINFO*>(&bh), DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, dc);
+    if (!color) return LoadIcon(nullptr, IDI_APPLICATION);
+    auto* px = static_cast<uint32_t*>(bits);
+    const float n = (float)size, rad = n * 0.22f;
+    const bool tiny = size < 28;
+    const int lines = tiny ? gib::ui::kLogoLinesSmall : gib::ui::kLogoLines;
+    const float hw = std::max(0.6f / n, gib::ui::logoLineHalfW(tiny) * 0.86f);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            // coverage of the rounded square, of the waveform lines and of the scanline (4x4 supersampling)
+            float cov = 0.0f, bar = 0.0f, scan = 0.0f, barV = 0.0f;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx) {
+                    const float fx = (float)x + (sx + 0.5f) / 4.0f, fy = (float)y + (sy + 0.5f) / 4.0f;
+                    const float dx = std::max(std::max(rad - fx, fx - (n - rad)), 0.0f);
+                    const float dy = std::max(std::max(rad - fy, fy - (n - rad)), 0.0f);
+                    if (dx * dx + dy * dy > rad * rad) continue;
+                    cov += 1.0f / 16.0f;
+                    // the mark sits in the inner 76 % of the tile
+                    const float u = (fx / n - 0.12f) / 0.76f, v = (fy / n - 0.12f) / 0.76f;
+                    bool hit = false;
+                    for (int i = 0; i < lines && !hit; ++i) {
+                        const float cx = gib::ui::logoLineX(i, lines), hh = gib::ui::logoLineHalfH(i, tiny);
+                        const float ddx = std::fabs(u - cx), ddy = std::max(std::fabs(v - 0.5f) - (hh - hw), 0.0f);
+                        if (ddx < hw && ddx * ddx + ddy * ddy < hw * hw) hit = true;
+                    }
+                    if (hit) {
+                        bar += 1.0f / 16.0f;
+                        barV += v / 16.0f;
+                    } else if (std::fabs(v - 0.5f) < std::max(0.5f / n, 0.015f) && ((u > -0.05f && u < 0.07f) || (u > 0.93f && u < 1.05f))) {
+                        scan += 1.0f / 16.0f;
+                    }
+                }
+            const float t = (float)y / n;   // tile: deep graphite-teal gradient
+            float r = 22 + (11 - 22) * t, g = 40 + (22 - 40) * t, b = 46 + (27 - 46) * t;
+            if (cov > 0.0f) {
+                const float kb = bar / cov, ks = scan / cov * 0.55f;
+                const float vv = bar > 0.0f ? barV / bar : 0.5f;   // line color: ice at the top -> teal at the foot
+                const float lr = 190 + (40 - 190) * vv, lg = 250 + (200 - 250) * vv, lb = 245 + (190 - 245) * vv;
+                r += (lr - r) * kb + (40 - r) * ks;
+                g += (lg - g) * kb + (200 - g) * ks;
+                b += (lb - b) * kb + (190 - b) * ks;
+            }
+            const uint32_t a = (uint32_t)(cov * 255.0f + 0.5f);
+            // premultiplied alpha
+            px[y * size + x] = (a << 24) | ((uint32_t)(r * cov) << 16) | ((uint32_t)(g * cov) << 8) | (uint32_t)(b * cov);
+        }
+    HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
+    ICONINFO ii{TRUE, 0, 0, mask, color};
+    HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(color);
+    DeleteObject(mask);
+    return icon ? icon : LoadIcon(nullptr, IDI_APPLICATION);
+}
+
+void trayAdd(HWND hwnd) {
+    g_nid = NOTIFYICONDATAW{};
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = hwnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+    g_nid.uCallbackMessage = WM_TRAY;
+    g_nid.hIcon = g_iconSmall;
+    wcscpy_s(g_nid.szTip, L"GibAudio");
+    g_trayOn = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
+    g_nid.uVersion = NOTIFYICON_VERSION_4;
+    if (g_trayOn) Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+}
+
+void trayRemove() {
+    if (g_trayOn) Shell_NotifyIconW(NIM_DELETE, &g_nid);
+    g_trayOn = false;
+}
+
+void trayBalloon(const wchar_t* title, const wchar_t* text) {
+    if (!g_trayOn) return;
+    NOTIFYICONDATAW n = g_nid;
+    n.uFlags = NIF_INFO;
+    wcscpy_s(n.szInfoTitle, title);
+    wcscpy_s(n.szInfo, text);
+    n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+    n.hBalloonIcon = g_iconBig;
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+void showMainWindow(HWND hwnd) {
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    else ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+}
+
+void hideToTray(HWND hwnd) {
+    ShowWindow(hwnd, SW_HIDE);
+    if (g_app && !g_app->trayHintShown()) {
+        trayBalloon(L"GibAudio is still running",
+                    L"It keeps working from here. Click the icon to open it; right-click to quit. You can change this in Settings.");
+        g_app->setTrayHintShown();
+    }
+}
+
+void trayMenu(HWND hwnd) {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, kCmdOpen, L"Open GibAudio");
+    AppendMenuW(m, MF_STRING, kCmdSettings, L"Settings...");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | (g_app && g_app->bypassed() ? MF_CHECKED : 0), kCmdBypass, L"Bypass (raw mic)");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, kCmdQuit, L"Quit GibAudio");
+    SetMenuDefaultItem(m, kCmdOpen, FALSE);
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd);   // so the menu closes when clicking elsewhere
+    TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(m);
+}
 
 void createRTV() {
     ComPtr<ID3D11Texture2D> back;
@@ -117,8 +263,46 @@ bool savePng(const std::wstring& path) {
 
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
+    if (g_taskbarCreated && msg == g_taskbarCreated) {   // Explorer restarted: the tray icon is gone
+        if (g_trayOn) trayAdd(hwnd);
+        return 0;
+    }
     switch (msg) {
+    case WM_TRAY:
+        switch (LOWORD(lp)) {
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+        case WM_LBUTTONDBLCLK: showMainWindow(hwnd); break;
+        case WM_CONTEXTMENU: trayMenu(hwnd); break;
+        }
+        return 0;
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case kCmdOpen: showMainWindow(hwnd); return 0;
+        case kCmdSettings:
+            showMainWindow(hwnd);
+            if (g_app) g_app->openSettings();
+            return 0;
+        case kCmdBypass:
+            if (g_app) g_app->toggleBypass();
+            return 0;
+        case kCmdQuit:
+            g_quitting = true;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        if (g_app && g_trayOn && !g_quitting && g_app->closeToTray()) {
+            hideToTray(hwnd);
+            return 0;
+        }
+        break;
     case WM_SIZE:
+        if (wp == SIZE_MINIMIZED && g_app && g_trayOn && g_app->minimizeToTray()) {
+            hideToTray(hwnd);
+            return 0;
+        }
         if (wp != SIZE_MINIMIZED) {
             g_resizeW = LOWORD(lp);
             g_resizeH = HIWORD(lp);
@@ -162,7 +346,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     gib::ui::App::Options opt;
     std::wstring snapshot, selftest;
     int winW = 1440, winH = 880;
-    bool live = false;
+    bool live = false, autostart = false;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
@@ -173,6 +357,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         else if (a == L"--live") live = true;   // snapshot with the real input device
         else if (a == L"--apo") opt.apo = live = true;   // attach to the installed APO (first mic that has it)
         else if (a == L"--learn") opt.learnAtStart = true;
+        else if (a == L"--autostart") autostart = true;
+        else if (a == L"--style" && i + 1 < argc) opt.style = _wtoi(argv[++i]);   // UI style index (overrides settings)
         else if (a == L"--size" && i + 1 < argc) {
             const std::wstring sz = argv[++i];
             const auto xpos = sz.find(L'x');
@@ -206,6 +392,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     // Single instance (two hosts fighting over the same mic is never what you want).
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\GibAudio.SingleInstance");
     if (!headless && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (autostart) return 0;   // already running: nothing to show at sign-in
         if (HWND other = FindWindowW(L"GibAudioWindow", nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -218,7 +405,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    g_iconBig = makeAppIcon(GetSystemMetrics(SM_CXICON));
+    g_iconSmall = makeAppIcon(GetSystemMetrics(SM_CXSMICON));
+    wc.hIcon = g_iconBig;
+    wc.hIconSm = g_iconSmall;
     wc.lpszClassName = L"GibAudioWindow";
     RegisterClassExW(&wc);
 
@@ -237,10 +427,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         MessageBoxW(hwnd, L"Could not create a Direct3D 11 device.", L"GibAudio", MB_ICONERROR);
         return 1;
     }
-    if (selftest.empty()) {
-        ShowWindow(hwnd, snapshot.empty() ? showCmd : SW_SHOWNOACTIVATE);
-        UpdateWindow(hwnd);
-    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -249,11 +435,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     gib::ui::loadFonts(g_dpiScale);
     gib::ui::applyTheme(g_dpiScale);
+    if (opt.style >= 0) gib::ui::setUiStyle(opt.style);
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_dev.Get(), g_ctx.Get());
 
     gib::ui::App app;
     app.init(opt);
+    g_app = &app;
+    auto applyTitleBar = [&](bool light) {
+        BOOL darkBar = light ? FALSE : TRUE;
+        if (HMODULE dwm = GetModuleHandleW(L"dwmapi.dll"))
+            if (auto f = (DwmSetAttr)GetProcAddress(dwm, "DwmSetWindowAttribute")) f(hwnd, 20, &darkBar, sizeof(darkBar));
+    };
+    bool lightBar = gib::ui::uiStyleIsLight(), onTop = false;
+    applyTitleBar(lightBar);
+    if (!headless) {
+        gib::ui::App::refreshStartupPath();
+        g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+        trayAdd(hwnd);
+    }
+    if (selftest.empty()) {
+        const bool hidden = autostart && app.startHidden() && g_trayOn;
+        if (!hidden) {
+            ShowWindow(hwnd, !snapshot.empty() ? SW_SHOWNOACTIVATE : autostart ? SW_SHOWMINNOACTIVE : showCmd);
+            UpdateWindow(hwnd);
+        }
+    }
     if (!selftest.empty()) {
         const bool ok = app.selfTest(selftest);
         app.shutdown();
@@ -287,8 +494,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         // the stale heartbeat and stops producing visualization data.
         if (IsIconic(hwnd) || !IsWindowVisible(hwnd)) {
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
-            QueryPerformanceCounter(&last);
+            QueryPerformanceCounter(&now);
+            app.backgroundTick(std::clamp((float)(now.QuadPart - last.QuadPart) / freq.QuadPart, 0.0f, 1.0f));
+            last = now;
             continue;
+        }
+        // Settings the window shell owns: title bar colour (light styles) and always-on-top.
+        if (gib::ui::uiStyleIsLight() != lightBar) applyTitleBar(lightBar = !lightBar);
+        if (app.alwaysOnTop() != onTop) {
+            onTop = !onTop;
+            SetWindowPos(hwnd, onTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         if (g_resizeW) {
             g_rtv.Reset();
@@ -338,6 +553,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         }
     }
 
+    trayRemove();
+    g_app = nullptr;
     app.shutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

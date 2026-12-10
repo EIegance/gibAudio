@@ -20,6 +20,8 @@ struct AudioDevice {
 };
 
 std::vector<AudioDevice> listAudioDevices(bool capture);
+// Id of the default communications capture device (what an empty capture id opens).
+std::wstring defaultCaptureId();
 
 // Synthetic input used instead of a capture device (demo / screenshot mode).
 class AudioSource {

@@ -1439,6 +1439,22 @@ int CmdInstall(const Options& o) {
         changes.push_back({L"FxProperties", clsidName, curClsid, SzValue(kApoClsid),
                            std::format(L"{} slot = GibAudio", slot->label)});
 
+    // Replacing Equalizer APO: it also sits in the other slot (SFX + MFX) and would keep
+    // applying its config there. Park that entry too (backed up; uninstall restores it).
+    if (o.force && curClsid && !slotEmpty && ClsidDescription(curText).find(L"EqualizerAPO") != std::wstring::npos) {
+        for (const auto& other : kSlots) {
+            if (other.pid == slot->pid) continue;
+            const std::wstring name = FxClsidName(other.pid);
+            const auto v = ReadValue(fxRead.get(), name);
+            if (!v || v->type != REG_SZ) continue;
+            const std::wstring t = ValueText(*v);
+            if (ClsidDescription(t).find(L"EqualizerAPO") == std::wstring::npos) continue;
+            Warn(L"--force: also parking EqualizerAPO in the {} slot ({}) so the EQ isn't applied twice", other.label, t);
+            changes.push_back({L"FxProperties", name, v, SzValue(L"{00000000-0000-0000-0000-000000000000}"),
+                               std::format(L"{} slot = none (was EqualizerAPO)", other.label)});
+        }
+    }
+
     std::vector<std::wstring> modes;
     if (curModes && curModes->type == REG_MULTI_SZ) modes = MultiSz(curModes->data);
     else if (curModes && curModes->type == REG_SZ) modes = {BytesToString(curModes->data)};

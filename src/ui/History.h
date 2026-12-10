@@ -4,6 +4,7 @@
 // a whole knob drag is one step). This class only stores the steps.
 #pragma once
 #include "dsp/Params.h"
+#include "dsp/Playback.h"
 #include "ui/Presets.h"
 #include <cstdio>
 #include <cstring>
@@ -26,8 +27,10 @@ struct PresetSel {
 struct EditState {
     VoiceParams p;
     PresetSel sel;
+    PlaybackParams pb;   // the playback EQ page (all 4-byte fields: memcmp is safe)
     bool operator==(const EditState& o) const {
-        return std::memcmp(&p, &o.p, sizeof(p)) == 0 && std::memcmp(&sel, &o.sel, sizeof(sel)) == 0;
+        return std::memcmp(&p, &o.p, sizeof(p)) == 0 && std::memcmp(&sel, &o.sel, sizeof(sel)) == 0 &&
+               std::memcmp(&pb, &o.pb, sizeof(pb)) == 0;
     }
     bool operator!=(const EditState& o) const { return !(*this == o); }
 };
@@ -55,6 +58,12 @@ public:
     void clear() {
         undo_.clear();
         redo_.clear();
+    }
+    // Edits every stored state (e.g. so no step carries an old playback device's EQ).
+    template <class F>
+    void rewrite(F f) {
+        for (auto& st : undo_) f(st.state);
+        for (auto& st : redo_) f(st.state);
     }
 
 private:

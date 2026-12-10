@@ -1,0 +1,770 @@
+// GibAudio - the PLAYBACK page: a parametric EQ on an output device (headphones,
+// speakers), run by the GibAudio APO inside audiodg.exe. A Peace / Equalizer APO
+// replacement: same filter types, imports .peace files and Equalizer APO configs.
+#include "dsp/EqImport.h"
+#include "engine/ParamsIO.h"
+#include "ui/App.h"
+#include "ui/Theme.h"
+#include "ui/Widgets.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace gib::ui {
+
+namespace {
+
+float S() { return ImGui::GetFontSize() / 15.0f; }
+
+std::string toUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+std::wstring toWide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+std::wstring exeDir() {
+    wchar_t buf[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
+    return n ? fs::path(std::wstring(buf, n)).parent_path().wstring() : std::wstring();
+}
+
+std::wstring userPresetDir() {
+    PWSTR base = nullptr;
+    std::wstring dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) dir = std::wstring(base) + L"\\GibAudio\\presets\\playback";
+    CoTaskMemFree(base);
+    return dir;
+}
+
+std::string readText(const std::wstring& path) {
+    std::ifstream f(fs::path(path), std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+const char* const kTypeLabels[] = {"Peak", "Low shelf", "High shelf", "Low pass", "High pass", "Band pass", "Notch", "All pass"};
+constexpr int kTypes = (int)PbType::Count;
+
+bool hasGain(int type) {
+    return type == (int)PbType::Peak || type == (int)PbType::LowShelf || type == (int)PbType::HighShelf;
+}
+bool isShelf(int type) { return type == (int)PbType::LowShelf || type == (int)PbType::HighShelf; }
+
+std::string channelLabel(int32_t mask) {
+    if (mask == 0) return "All";
+    std::string s;
+    for (int c = 0; c < kPbMaxCh; ++c)
+        if (mask & (1 << c)) s += std::string(s.empty() ? "" : "+") + pbChannelName(c);
+    return s;
+}
+
+std::string bandSummary(const PbBand& b) {
+    char buf[96];
+    const std::string f = formatFreq(b.freqHz);
+    if (hasGain(b.type)) std::snprintf(buf, sizeof(buf), "%s %s %+.1f dB", kTypeLabels[b.type], f.c_str(), b.gainDb);
+    else std::snprintf(buf, sizeof(buf), "%s %s", kTypeLabels[b.type], f.c_str());
+    return buf;
+}
+
+void sectionTitle(ImDrawList* dl, ImVec2 pos, const char* text) {
+    ImGui::PushFont(fontSmallBold());
+    dl->AddText(pos, col::textDim, text);
+    ImGui::PopFont();
+}
+
+} // namespace
+
+// ====================================================================================
+// STATE: devices, link, presets, setup tool
+// ====================================================================================
+
+void App::pbScanPresets() {
+    pbPresets_.clear();
+    auto scan = [&](const std::wstring& dir, bool user) {
+        std::error_code ec;
+        if (dir.empty() || !fs::is_directory(dir, ec)) return;
+        for (const auto& e : fs::directory_iterator(dir, ec)) {
+            if (!e.is_regular_file() || e.path().extension() != L".ini") continue;
+            PbPreset pr;
+            pr.path = e.path().wstring();
+            pr.text = readText(pr.path);
+            pr.user = user;
+            const auto kv = parseKeyValues(pr.text);
+            auto it = kv.find("preset.name");
+            pr.name = it != kv.end() && !it->second.empty() ? it->second : toUtf8(e.path().stem().wstring());
+            if (auto d = kv.find("preset.description"); d != kv.end()) pr.description = d->second;
+            pbPresets_.push_back(std::move(pr));
+        }
+    };
+    scan(exeDir() + L"\\presets\\playback", false);
+    scan(userPresetDir(), true);
+    std::sort(pbPresets_.begin(), pbPresets_.end(), [](const PbPreset& a, const PbPreset& b) {
+        if (a.user != b.user) return !a.user;
+        return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
+}
+
+void App::pbSelectDevice(const std::wstring& guid) {
+    const std::wstring g = guid.empty() ? std::wstring() : endpointGuid(guid);
+    if (g == pbGuid_) return;
+    closeGesture();
+    pbLink_.flush();
+    pbGuid_ = g;
+    pbLink_.setTarget(g);
+    if (!g.empty()) {
+        // What this device runs now: the live APO's params, else its saved file.
+        PlaybackParams q = defaultPlaybackParams();
+        bool have = false;
+        if (pbLink_.connect(g)) {
+            uint32_t seq = 0;
+            have = pbLink_.state()->params.readIfChanged(q, seq);
+        }
+        if (!have) have = loadPlaybackFile(playbackParamsPath(g), q);
+        if (have) pb = q;
+    }
+    pbBand = std::clamp(pbBand, 0, std::max(0, pb.numBands - 1));
+    // Switching devices isn't an edit: no undo step may carry the old device's EQ over.
+    history_.rewrite([&](EditState& s) { s.pb = pb; });
+    base_.pb = prev_.pb = pb;
+    markDirty();
+}
+
+void App::pbApply(const PlaybackParams& q, const std::string& presetName, bool user, const char* label) {
+    beginAction();
+    const int32_t keepEnabled = pb.enabled;
+    pb = q;
+    pb.enabled = keepEnabled;
+    pbPresetName_ = presetName;
+    pbPresetUser_ = user;
+    pbBand = 0;
+    endAction(label);
+}
+
+bool App::pbRunSetup(const std::wstring& args, const char* what) {
+    if (pbSetupProc_) return false;
+    const std::wstring exe = exeDir() + L"\\GibAudioApoSetup.exe";
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        notify("GibAudioApoSetup.exe is missing next to GibAudio.exe.");
+        return false;
+    }
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    pbSetupLog_ = std::wstring(tmp) + L"GibAudioSetup.log";
+    const std::wstring params = args + L" --log \"" + pbSetupLog_ + L"\"";
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) {
+        notify("Setup was cancelled (it needs administrator rights).");
+        return false;
+    }
+    pbSetupProc_ = sei.hProcess;
+    pbSetupWhat_ = what;
+    return true;
+}
+
+void App::pbTick() {
+    if (time_ - pbScanT_ > (page == 1 ? 3.0 : 20.0)) {
+        pbScanT_ = time_;
+        pbDevs_ = listPlaybackEndpoints();
+        if (pbGuid_.empty())   // first run: a device that already has GibAudio, else the first one
+            for (const auto& d : pbDevs_)
+                if (!d.gibSlot.empty()) {
+                    pbSelectDevice(d.guid);
+                    break;
+                }
+    }
+    if (!pbGuid_.empty()) {
+        if (!pbLink_.connected() && time_ - pbRetryT_ > 1.0) {
+            pbRetryT_ = time_;
+            pbLink_.connect(pbGuid_);
+        }
+        pbLink_.publish(pb);
+    }
+    if (std::memcmp(&pb, &pbSaved_, sizeof(pb)) != 0) {
+        pbSaved_ = pb;
+        markDirty();
+    }
+    if (pbSetupProc_ && WaitForSingleObject((HANDLE)pbSetupProc_, 0) == WAIT_OBJECT_0) {
+        DWORD code = 1;
+        GetExitCodeProcess((HANDLE)pbSetupProc_, &code);
+        CloseHandle((HANDLE)pbSetupProc_);
+        pbSetupProc_ = nullptr;
+        pbScanT_ = -1e9;   // rescan the devices now
+        pbLink_.disconnect();
+        if (code == 0) notify(pbSetupWhat_ + " done. Restart the app that is playing if you don't hear the EQ yet.");
+        else notify(pbSetupWhat_ + " failed (code " + std::to_string(code) + "). Log: " + toUtf8(pbSetupLog_), 15.0);
+    }
+}
+
+// ====================================================================================
+// THE PAGE
+// ====================================================================================
+
+void playbackPage(App& a, const ImRect& area) {
+    const float s = S();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float gap = std::floor(8.0f * s);
+    const ImU32 ac = col::accent;
+    setAccent(ac);
+    PlaybackParams& pb = a.pb;
+    PbLink& link = a.pbLink_;
+    const PlaybackEndpoint* dev = nullptr;
+    for (const auto& d : a.pbDevs_)
+        if (d.guid == a.pbGuid_) dev = &d;
+
+    const float sideW = std::floor(310.0f * s);
+    const ImRect side(area.Min, ImVec2(area.Min.x + sideW, area.Max.y));
+    const ImRect main(ImVec2(side.Max.x + gap, area.Min.y), area.Max);
+
+    // ---------------------------------------------------------------- left: device
+    const float devH = std::floor(206.0f * s);
+    {
+        ImGui::PushID("dev");
+        const ImRect r = Panel(dl, ImRect(side.Min, ImVec2(side.Max.x, side.Min.y + devH)), "OUTPUT DEVICE");
+        const float w = r.GetWidth();
+        ImGui::SetCursorScreenPos(r.Min);
+        const std::string preview = dev ? dev->name : a.pbGuid_.empty() ? std::string("Choose a device...") : std::string("(not connected)");
+        if (ComboBegin("##pbdev", preview.c_str(), w)) {
+            for (const auto& d : a.pbDevs_) {
+                std::string label = d.name;
+                if (!d.gibSlot.empty()) label += "   [GibAudio]";
+                else if (d.eapo) label += "   [Equalizer APO]";
+                if (ImGui::Selectable(label.c_str(), d.guid == a.pbGuid_)) a.pbSelectDevice(d.guid);
+            }
+            ImGui::EndCombo();
+        }
+        float y = ImGui::GetItemRectMax().y + 10.0f * s;
+        auto line = [&](ImU32 c, const char* text) {
+            ImGui::PushFont(fontSmall());
+            ImGui::PushStyleColor(ImGuiCol_Text, toVec4(c));
+            ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
+            ImGui::PushTextWrapPos(r.Max.x);
+            ImGui::TextUnformatted(text);
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+            y = ImGui::GetItemRectMax().y + 4.0f * s;
+        };
+        const bool busy = a.pbSetupProc_ != nullptr;
+        if (!dev) {
+            line(col::textDim, "Pick the headphones or speakers to EQ. The EQ runs inside Windows, so every app you hear goes through it.");
+        } else if (!dev->gibSlot.empty()) {
+            if (link.processing()) {
+                char buf[160];
+                const PlaybackShared* st = link.state();
+                std::snprintf(buf, sizeof(buf), "Active: %u Hz, %u ch, %.2f %% CPU", st->sampleRate.load(), st->channels.load(), st->loadPct.load());
+                line(col::open, buf);
+            } else {
+                line(col::textDim, link.connected() ? "Installed. Idle: nothing is playing on this device."
+                                                    : "Installed. Starts with the next sound on this device.");
+            }
+            if (dev->eapo) line(col::warm, "Equalizer APO is also on this device. Turn it off there (Device Selector) or both EQs apply.");
+            y += 4.0f * s;
+            ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
+            ImGui::BeginDisabled(busy);
+            if (TextButton("Remove from this device", Icon::Minus, "Uninstalls the GibAudio APO from this output and restores what was there before (asks for administrator rights).")) {
+                a.pbRunSetup(L"uninstall \"" + dev->guid + L"\"", "Removing GibAudio");
+            }
+            ImGui::EndDisabled();
+        } else {
+            line(col::textDim, "GibAudio isn't installed on this device yet. Until it is, the EQ here is only saved, not heard.");
+            if (dev->eapo) line(col::warm, "Equalizer APO (Peace) is installed here. Installing moves it aside on this device (backed up) so the EQ isn't applied twice; Remove puts it back exactly. Tip: press From Equalizer APO first to bring your current Peace EQ over.");
+            y += 4.0f * s;
+            ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
+            ImGui::BeginDisabled(busy);
+            if (TextButton(busy ? "Working..." : "Install on this device", Icon::Plus,
+                           "Installs the GibAudio APO on this output (asks for administrator rights). Audio on it restarts briefly.", 0.0f, true))
+                a.pbRunSetup(L"install \"" + dev->guid + L"\"" + (dev->eapo ? L" --force" : L""), "Installing GibAudio");
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+    }
+
+    // ---------------------------------------------------------------- left: presets
+    {
+        ImGui::PushID("presets");
+        const ImRect r = Panel(dl, ImRect(ImVec2(side.Min.x, side.Min.y + devH + gap), side.Max), "PRESETS");
+        const float btnH = ImGui::GetFrameHeight();
+        const float listH = r.GetHeight() - 2 * (btnH + 6.0f * s) - 6.0f * s;
+        ImGui::SetCursorScreenPos(r.Min);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, toVec4(col::well));
+        ImGui::BeginChild("##pblist", ImVec2(r.GetWidth(), std::max(listH, 40.0f * s)), ImGuiChildFlags_Borders);
+        bool userHeader = false;
+        for (int i = 0; i < (int)a.pbPresets_.size(); ++i) {
+            const auto& pr = a.pbPresets_[(size_t)i];
+            if (pr.user && !userHeader) {
+                userHeader = true;
+                ImGui::PushFont(fontTiny());
+                ImGui::TextColored(toVec4(col::textFaint), "YOUR PRESETS");
+                ImGui::PopFont();
+            }
+            ImGui::PushID(i);
+            const bool sel = pr.name == a.pbPresetName_ && pr.user == a.pbPresetUser_;
+            if (ImGui::Selectable(pr.name.c_str(), sel)) {
+                PlaybackParams q = defaultPlaybackParams();
+                std::string err;
+                if (deserializePlayback(pr.text, q, &err)) a.pbApply(q, pr.name, pr.user, ("Playback preset: " + pr.name).c_str());
+                else a.notify("Preset " + pr.name + ": " + err);
+            }
+            if (!pr.description.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", pr.description.c_str());
+            ImGui::PopID();
+        }
+        if (a.pbPresets_.empty()) ImGui::TextColored(toVec4(col::textFaint), "No playback presets found.");
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+
+        const float bw = std::floor((r.GetWidth() - 6.0f * s) * 0.5f);
+        float y = r.Max.y - 2 * btnH - 6.0f * s;
+        ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
+        if (TextButton("Import file...", Icon::None, "Load a Peace preset (.peace) or an Equalizer APO config (.txt).", bw)) {
+            wchar_t file[MAX_PATH * 2] = L"";
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = (HWND)ImGui::GetMainViewport()->PlatformHandleRaw;
+            ofn.lpstrFilter = L"Peace / Equalizer APO (*.peace;*.txt)\0*.peace;*.txt\0All files\0*.*\0";
+            ofn.lpstrFile = file;
+            ofn.nMaxFile = MAX_PATH * 2;
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&ofn)) {
+                EqImportResult res;
+                std::string err;
+                if (importEqFile(file, res, &err)) {
+                    a.pbApply(res.params, res.name, false, ("Import " + res.name).c_str());
+                    a.pbPresetName_.clear();
+                    a.notify(res.warnings.empty() ? "Imported " + res.name + "."
+                                                  : "Imported " + res.name + " (" + std::to_string(res.warnings.size()) + " note(s): " + res.warnings[0] + ")",
+                             12.0);
+                } else {
+                    a.notify("Import failed: " + err, 12.0);
+                }
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(r.Min.x + bw + 6.0f * s, y));
+        const std::wstring eapoCfg = L"C:\\Program Files\\EqualizerAPO\\config\\config.txt";
+        const bool haveEapo = GetFileAttributesW(eapoCfg.c_str()) != INVALID_FILE_ATTRIBUTES;
+        ImGui::BeginDisabled(!haveEapo);
+        if (TextButton("From Equalizer APO", Icon::None,
+                       haveEapo ? "Copy what Equalizer APO / Peace is applying right now (reads its config.txt; changes nothing there)."
+                                : "Equalizer APO isn't installed.",
+                       bw)) {
+            EqImportResult res;
+            std::string err;
+            if (importEqFile(eapoCfg, res, &err)) {
+                a.pbApply(res.params, "", false, "Import from Equalizer APO");
+                a.notify(res.warnings.empty() ? std::string("Copied the current Equalizer APO settings.")
+                                              : "Copied the current Equalizer APO settings (" + res.warnings[0] + ")",
+                         12.0);
+            } else {
+                a.notify("Import failed: " + err, 12.0);
+            }
+        }
+        ImGui::EndDisabled();
+        y += btnH + 6.0f * s;
+        ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
+        if (TextButton("Save as preset...", Icon::Save, "Save the current EQ as one of your presets.", bw)) {
+            std::snprintf(a.pbSaveName_, sizeof(a.pbSaveName_), "%s", a.pbPresetName_.c_str());
+            ImGui::OpenPopup("Save playback preset");
+        }
+        ImGui::SetCursorScreenPos(ImVec2(r.Min.x + bw + 6.0f * s, y));
+        if (TextButton("Flat", Icon::Reset, "Remove every band and gain (keeps the device).", bw)) {
+            PlaybackParams q = defaultPlaybackParams();
+            a.pbApply(q, "", false, "Playback: flat");
+        }
+
+        ImGui::SetNextWindowSize(ImVec2(380.0f * s, 0));
+        if (ImGui::BeginPopupModal("Save playback preset", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Name");
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            const bool enter = ImGui::InputText("##name", a.pbSaveName_, sizeof(a.pbSaveName_), ImGuiInputTextFlags_EnterReturnsTrue);
+            std::string name = a.pbSaveName_;
+            for (char& c : name)
+                if (std::strchr("<>:\"/\\|?*", c)) c = '_';
+            ImGui::Spacing();
+            ImGui::BeginDisabled(name.empty());
+            if (TextButton("Save", Icon::Save, nullptr, 0.0f, true) || (enter && !name.empty())) {
+                const std::wstring dir = userPresetDir();
+                std::error_code ec;
+                fs::create_directories(dir, ec);
+                std::ofstream f(fs::path(dir) / (toWide(name) + L".ini"), std::ios::binary | std::ios::trunc);
+                f << "preset.name = " << a.pbSaveName_ << "\npreset.description = \n" << serializePlayback(pb);
+                f.close();
+                a.pbScanPresets();
+                a.pbPresetName_ = a.pbSaveName_;
+                a.pbPresetUser_ = true;
+                a.notify(f ? "Saved preset " + std::string(a.pbSaveName_) + "." : std::string("Couldn't save the preset."));
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (TextButton("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+
+    // ---------------------------------------------------------------- main: response plot
+    const float ctrlH = std::floor(PanelHeaderH() + KnobSize().y + 14.0f * s);
+    const float chipH = std::floor(30.0f * s);
+    const ImRect plotPanel(main.Min, ImVec2(main.Max.x, main.Max.y - ctrlH - chipH - 2 * gap));
+    const double fs = link.state() && link.state()->sampleRate.load() ? (double)link.state()->sampleRate.load() : 48000.0;
+    {
+        const ImRect r = Panel(dl, plotPanel, "FREQUENCY RESPONSE  ·  LEFT AND RIGHT");
+        float maxAbs = 12.0f;
+        for (int i = 0; i < pb.numBands; ++i)
+            if (pb.bands[i].on && hasGain(pb.bands[i].type)) maxAbs = std::max(maxAbs, std::fabs(pb.bands[i].gainDb) + 3.0f);
+        maxAbs = std::fabs(pb.preampDb) + maxAbs > 24.0f ? 30.0f : maxAbs > 12.0f ? 24.0f : 12.0f;
+        const FreqAxis fx{r.Min.x, r.Max.x};
+        const DbAxis ax{r.Min.y + 10.0f * s, r.Max.y - 18.0f * s, -maxAbs, maxAbs};
+
+        ImGui::SetCursorScreenPos(r.Min);
+        ImGui::InvisibleButton("##pbplot", r.GetSize(), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+        const ImGuiIO& io = ImGui::GetIO();
+
+        PlotFrame(dl, r, PlotKind::Screen);
+        dl->PushClipRect(r.Min, r.Max, true);
+        drawFreqGrid(dl, fx, r.Min.y, r.Max.y, true);
+        const float step = maxAbs > 12.0f ? 6.0f : 3.0f;
+        ImGui::PushFont(fontTiny());
+        for (float d = -maxAbs; d <= maxAbs + 0.01f; d += step) {
+            const float y = std::floor(ax.toY(d)) + 0.5f;
+            dl->AddLine(ImVec2(r.Min.x, y), ImVec2(r.Max.x, y), d == 0.0f ? col::gridStrong : col::grid);
+            char t[16];
+            std::snprintf(t, sizeof(t), "%+.0f", d);
+            dl->AddText(ImVec2(r.Max.x - ImGui::CalcTextSize(t).x - 4.0f * s, y - ImGui::GetFontSize() - 1.0f), col::textFaint, t);
+        }
+        ImGui::PopFont();
+
+        // the selected band's own curve, filled
+        static std::vector<ImVec2> pts, ptsR;
+        const float stepX = 2.0f;
+        if (pb.numBands > 0 && a.pbBand < pb.numBands && pb.bands[a.pbBand].on) {
+            const PbBand& b = pb.bands[a.pbBand];
+            const BiquadCoeffs c = pbBandCoeffs(b, fs);
+            const float y0 = ax.toY(0.0f);
+            const ImDrawListFlags fl = dl->Flags;
+            dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+            float px = r.Min.x, py = std::clamp(ax.toY((float)design::magnitudeDb(c, fs, fx.toFreq(px))), r.Min.y, r.Max.y);
+            for (float x = r.Min.x + stepX; x <= r.Max.x; x += stepX) {
+                const float y = std::clamp(ax.toY((float)design::magnitudeDb(c, fs, fx.toFreq(x))), r.Min.y, r.Max.y);
+                dl->AddQuadFilled(ImVec2(px, y0), ImVec2(px, py), ImVec2(x, y), ImVec2(x, y0), bandColor(a.pbBand, 40));
+                px = x;
+                py = y;
+            }
+            dl->Flags = fl;
+        }
+        // total response per channel
+        pts.clear();
+        ptsR.clear();
+        bool differ = false;
+        for (float x = r.Min.x; x <= r.Max.x; x += stepX) {
+            const double f = fx.toFreq(x);
+            const float l = pb.enabled ? PlaybackChain::responseDb(pb, fs, f, 0) : 0.0f;
+            const float rr = pb.enabled ? PlaybackChain::responseDb(pb, fs, f, 1) : 0.0f;
+            differ |= std::fabs(l - rr) > 0.05f;
+            pts.emplace_back(x, std::clamp(ax.toY(l), r.Min.y - 4, r.Max.y + 4));
+            ptsR.emplace_back(x, std::clamp(ax.toY(rr), r.Min.y - 4, r.Max.y + 4));
+        }
+        auto dist = [](ImU32 x, ImU32 y) {
+            int d = 0;
+            for (int sh = 0; sh < 24; sh += 8) d += std::abs((int)((x >> sh) & 255) - (int)((y >> sh) & 255));
+            return d;
+        };
+        const ImU32 colR = dist(ac, col::warm) > 150 ? mixCol(ac, col::warm, 0.8f) : bandColor(5);
+        if (differ) dl->AddPolyline(ptsR.data(), (int)ptsR.size(), withAlpha(colR, 230), 0, 2.0f * s);
+        dl->AddPolyline(pts.data(), (int)pts.size(), pb.enabled ? ac : withAlpha(col::textDim, 160), 0, 2.2f * s);
+
+        // band handles
+        int hot = -1;
+        float hotD = 12.0f * s;
+        auto handlePos = [&](const PbBand& b) {
+            return ImVec2(fx.toX(b.freqHz), ax.toY(hasGain(b.type) ? std::clamp(b.gainDb, -maxAbs, maxAbs) : 0.0f));
+        };
+        for (int i = 0; i < pb.numBands; ++i) {
+            const ImVec2 hp = handlePos(pb.bands[i]);
+            const float d = std::hypot(io.MousePos.x - hp.x, io.MousePos.y - hp.y);
+            if (d < hotD) hotD = d, hot = i;
+        }
+        static int dragging = -1;
+        if (!act) dragging = -1;
+        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (hot >= 0) {
+                a.pbBand = hot;
+                dragging = hot;
+            } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && pb.numBands < kPbBands) {
+                PbBand nb;
+                nb.on = 1;
+                nb.type = (int32_t)PbType::Peak;
+                nb.freqHz = std::clamp(fx.toFreq(io.MousePos.x), 20.0f, 20000.0f);
+                nb.gainDb = std::round(ax.toDb(io.MousePos.y) * 10.0f) / 10.0f;
+                nb.q = 1.0f;
+                pb.bands[pb.numBands] = nb;
+                a.pbBand = pb.numBands++;
+                dragging = a.pbBand;
+            }
+        }
+        if (dragging >= 0 && dragging < pb.numBands && act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+            PbBand& b = pb.bands[dragging];
+            const float fine = io.KeyShift ? 0.2f : 1.0f;
+            const float nx = fx.toX(b.freqHz) + io.MouseDelta.x * fine;
+            b.freqHz = std::clamp(std::round(fx.toFreq(nx)), 10.0f, 22000.0f);
+            if (hasGain(b.type)) b.gainDb = std::clamp(b.gainDb - io.MouseDelta.y * fine * (2 * maxAbs) / (ax.y1 - ax.y0), -30.0f, 30.0f);
+        }
+        if (hov && io.MouseWheel != 0.0f && (hot >= 0 || dragging >= 0)) {
+            PbBand& b = pb.bands[dragging >= 0 ? dragging : hot];
+            a.pbBand = dragging >= 0 ? dragging : hot;
+            if (isShelf(b.type) && b.slopeDb > 0.0f) b.slopeDb = std::clamp(b.slopeDb * std::pow(1.12f, io.MouseWheel), 0.1f, 24.0f);
+            else b.q = std::clamp(b.q * std::pow(1.12f, io.MouseWheel), 0.1f, 30.0f);
+        }
+        for (int i = 0; i < pb.numBands; ++i) {
+            const PbBand& b = pb.bands[i];
+            const ImVec2 hp = handlePos(b);
+            const bool sel = i == a.pbBand;
+            const float rad = (sel ? 8.5f : 7.0f) * s;
+            const ImU32 c = bandColor(i, b.on ? 255 : 90);
+            dl->AddCircleFilled(hp, rad, b.on ? withAlpha(c, sel ? 255 : 200) : col::plotBg);
+            dl->AddCircle(hp, rad, sel || i == hot ? col::white : withAlpha(c, 255), 0, (sel ? 2.0f : 1.4f) * s);
+            char n[4];
+            std::snprintf(n, sizeof(n), "%d", i + 1);
+            ImGui::PushFont(fontTiny());
+            const ImVec2 ts = ImGui::CalcTextSize(n);
+            dl->AddText(ImVec2(hp.x - ts.x * 0.5f, hp.y - ts.y * 0.5f), b.on ? col::onAccent : c, n);
+            ImGui::PopFont();
+        }
+        if (hov && hot >= 0 && dragging < 0) {
+            const PbBand& b = pb.bands[hot];
+            ImGui::SetTooltip("%d: %s  Q %.2f  (%s)\nDrag: frequency/gain  ·  wheel: %s  ·  Shift: fine", hot + 1, bandSummary(b).c_str(), b.q,
+                              channelLabel(b.channelMask).c_str(), isShelf(b.type) && b.slopeDb > 0 ? "slope" : "width (Q)");
+        } else if (hov && hot < 0 && dragging < 0) {
+            ImGui::SetTooltip("%s  ·  %+.1f dB\nDouble-click to add a band here", formatFreq(fx.toFreq(io.MousePos.x)).c_str(), ax.toDb(io.MousePos.y));
+        }
+        // legend
+        float lx = r.Min.x + 10.0f * s;
+        const float ly = r.Min.y + 8.0f * s;
+        ImGui::PushFont(fontSmall());
+        auto legend = [&](ImU32 c, const char* t) {
+            dl->AddLine(ImVec2(lx, ly + 7.0f * s), ImVec2(lx + 14.0f * s, ly + 7.0f * s), c, 2.0f * s);
+            dl->AddText(ImVec2(lx + 19.0f * s, ly), col::textDim, t);
+            lx += 19.0f * s + ImGui::CalcTextSize(t).x + 14.0f * s;
+        };
+        if (!pb.enabled) legend(withAlpha(col::textDim, 160), "EQ off: flat");
+        else if (differ) {
+            legend(ac, "left");
+            legend(colR, "right");
+        } else legend(ac, "left = right");
+        ImGui::PopFont();
+        dl->PopClipRect();
+        PlotFrameBorder(dl, r, PlotKind::Screen);
+    }
+
+    // ---------------------------------------------------------------- band chips
+    {
+        float x = main.Min.x;
+        const float y = plotPanel.Max.y + gap;
+        const float cw = std::floor(42.0f * s);
+        for (int i = 0; i < pb.numBands; ++i) {
+            const PbBand& b = pb.bands[i];
+            const ImRect cr(ImVec2(x, y), ImVec2(x + cw, y + chipH));
+            ImGui::SetCursorScreenPos(cr.Min);
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##chip", cr.GetSize())) a.pbBand = i;
+            const bool h = ImGui::IsItemHovered();
+            if (h) ImGui::SetTooltip("%d: %s", i + 1, bandSummary(b).c_str());
+            ImGui::PopID();
+            const bool sel = i == a.pbBand;
+            const ImU32 c = bandColor(i);
+            dl->AddRectFilled(cr.Min, cr.Max, sel ? withAlpha(c, 70) : h ? col::fieldHover : col::field, uiRound(5.0f * s));
+            dl->AddRect(cr.Min, cr.Max, sel ? c : withAlpha(c, b.on ? 140 : 50), uiRound(5.0f * s), 0, sel ? 1.6f * s : 1.0f);
+            dl->AddRectFilled(ImVec2(cr.Min.x + 7.0f * s, cr.GetCenter().y - 3.0f * s), ImVec2(cr.Min.x + 13.0f * s, cr.GetCenter().y + 3.0f * s),
+                              b.on ? c : withAlpha(c, 60), 3.0f * s);
+            char n[4];
+            std::snprintf(n, sizeof(n), "%d", i + 1);
+            ImGui::PushFont(fontSmallBold());
+            dl->AddText(ImVec2(cr.Min.x + 18.0f * s, cr.GetCenter().y - ImGui::GetFontSize() * 0.5f), b.on ? col::text : col::textFaint, n);
+            ImGui::PopFont();
+            x += cw + 4.0f * s;
+        }
+        if (pb.numBands < kPbBands) {
+            ImGui::SetCursorScreenPos(ImVec2(x, y + (chipH - ImGui::GetFrameHeight()) * 0.5f));
+            if (TextButton("Add band", Icon::Plus, "Add a band (or double-click the graph where you want it).")) {
+                PbBand nb;
+                nb.on = 1;
+                nb.q = 1.0f;
+                pb.bands[pb.numBands] = nb;
+                a.pbBand = pb.numBands++;
+            }
+            x = ImGui::GetItemRectMax().x + 10.0f * s;
+        }
+        // right side: live output meters + clip guard
+        const PlaybackShared* st = link.processing() ? link.state() : nullptr;
+        const float mw = std::floor(150.0f * s);
+        float mx = main.Max.x - 2 * mw - 110.0f * s;
+        if (mx > x) {
+            ImGui::PushFont(fontTiny());
+            for (int c = 0; c < 2; ++c) {
+                const float db = st ? st->peakOutDb[c].load() : -120.0f;
+                dl->AddText(ImVec2(mx, y + chipH * 0.5f - ImGui::GetFontSize() * 0.5f), col::textDim, c ? "R" : "L");
+                ImGui::SetCursorScreenPos(ImVec2(mx + 10.0f * s, y + chipH * 0.5f - 4.0f * s));
+                HMeter(db, db, ImVec2(mw - 18.0f * s, 8.0f * s));
+                mx += mw;
+            }
+            const float g = st ? st->guardDb.load() : 0.0f;
+            char t[48];
+            std::snprintf(t, sizeof(t), g < -0.05f ? "GUARD %.1f dB" : "GUARD  -", g);
+            dl->AddText(ImVec2(mx + 4.0f * s, y + chipH * 0.5f - ImGui::GetFontSize() * 0.5f), g < -0.05f ? col::warm : col::textFaint, t);
+            ImGui::PopFont();
+        }
+    }
+
+    // ---------------------------------------------------------------- controls: band | output
+    const float cy0 = main.Max.y - ctrlH;
+    const ImVec2 ks = KnobSize();
+    const float bandW = std::floor(std::max(ks.x * 3.0f + 250.0f * s, main.GetWidth() * 0.52f));
+    {
+        ImGui::PushID("band");
+        char title[48];
+        if (pb.numBands > 0) std::snprintf(title, sizeof(title), "BAND %d", std::clamp(a.pbBand, 0, pb.numBands - 1) + 1);
+        else std::snprintf(title, sizeof(title), "BAND");
+        const ImU32 bc = pb.numBands > 0 ? bandColor(std::clamp(a.pbBand, 0, pb.numBands - 1)) : ac;
+        const ImRect r = Panel(dl, ImRect(ImVec2(main.Min.x, cy0), ImVec2(main.Min.x + bandW, main.Max.y)), title, bc);
+        if (pb.numBands == 0) {
+            ImGui::SetCursorScreenPos(ImVec2(r.Min.x, r.Min.y + 8.0f * s));
+            ImGui::TextColored(toVec4(col::textDim), "No bands yet. Load a preset, import from Peace / Equalizer APO,\nor double-click the graph to add one.");
+        } else {
+            a.pbBand = std::clamp(a.pbBand, 0, pb.numBands - 1);
+            PbBand& b = pb.bands[a.pbBand];
+            setAccent(bc);
+            const float colW = 150.0f * s;
+            ImGui::SetCursorScreenPos(r.Min);
+            PowerButton("##on", &b.on, 0.0f, bc);
+            ImGui::SameLine(0, 8.0f * s);
+            int type = std::clamp((int)b.type, 0, kTypes - 1);
+            if (ComboBegin("##type", kTypeLabels[type], colW - ImGui::GetFrameHeight() - 8.0f * s)) {
+                for (int t = 0; t < kTypes; ++t)
+                    if (ImGui::Selectable(kTypeLabels[t], t == type)) b.type = t;
+                ImGui::EndCombo();
+            }
+            ImGui::SetCursorScreenPos(ImVec2(r.Min.x, ImGui::GetItemRectMax().y + 6.0f * s));
+            const std::string chPrev = channelLabel(b.channelMask);
+            ImGui::PushFont(fontSmall());
+            ImGui::TextColored(toVec4(col::textDim), "Channel");
+            ImGui::PopFont();
+            ImGui::SameLine(0, 6.0f * s);
+            if (ComboBegin("##ch", chPrev.c_str(), colW - ImGui::GetItemRectSize().x - 6.0f * s)) {
+                if (ImGui::Selectable("All", b.channelMask == 0)) b.channelMask = 0;
+                for (int c = 0; c < kPbMaxCh; ++c)
+                    if (ImGui::Selectable(pbChannelName(c), b.channelMask == (1 << c))) b.channelMask = 1 << c;
+                ImGui::EndCombo();
+            }
+            if (isShelf(b.type)) {
+                ImGui::SetCursorScreenPos(ImVec2(r.Min.x, ImGui::GetItemRectMax().y + 6.0f * s));
+                int mode = b.slopeDb > 0.0f ? 1 : 0;
+                const char* const ml[] = {"Q", "Slope"};
+                if (Segmented("##shape", &mode, ml, 2, colW)) {
+                    if (mode == 1 && b.slopeDb <= 0.0f) b.slopeDb = 12.0f;
+                    if (mode == 0) b.slopeDb = 0.0f;
+                }
+                Tip("Shelf shape: by Q (resonance), or by slope in dB per octave like Equalizer APO's 'LSC 12 dB'.");
+            }
+            ImGui::SetCursorScreenPos(ImVec2(r.Max.x - 36.0f * s, r.Min.y));
+            IconButtonStyle del;
+            del.framed = false;
+            if (IconButton("##del", Icon::Minus, "Delete this band", del)) {
+                for (int i = a.pbBand; i + 1 < pb.numBands; ++i) pb.bands[i] = pb.bands[i + 1];
+                pb.bands[--pb.numBands] = PbBand{};
+                a.pbBand = std::max(0, a.pbBand - 1);
+            } else {
+                float kx = r.Min.x + colW + 18.0f * s;
+                auto knobAt = [&](auto&& fn) {
+                    ImGui::SetCursorScreenPos(ImVec2(kx, r.Min.y));
+                    fn();
+                    kx += ks.x + 6.0f * s;
+                };
+                KnobStyle k;
+                k.color = bc;
+                k.tip = "Center (or corner) frequency.";
+                knobAt([&] { Knob("##f", "FREQ", &b.freqHz, 10.0f, 22000.0f, 1000.0f, Unit::Hz, Scale::Log, k); });
+                k.tip = "Boost (+) or cut (-) at this frequency.";
+                ImGui::BeginDisabled(!hasGain(b.type));
+                knobAt([&] { Knob("##g", "GAIN", &b.gainDb, -30.0f, 30.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+                ImGui::EndDisabled();
+                if (isShelf(b.type) && b.slopeDb > 0.0f) {
+                    k.tip = "Shelf slope in dB per octave.";
+                    knobAt([&] { Knob("##sl", "SLOPE", &b.slopeDb, 0.1f, 24.0f, 12.0f, Unit::Db, Scale::Log, k); });
+                } else {
+                    k.tip = "Width: low Q = broad, high Q = narrow.";
+                    knobAt([&] { Knob("##q", "Q", &b.q, 0.1f, 30.0f, 0.7071f, Unit::Q, Scale::Log, k); });
+                }
+            }
+            setAccent(ac);
+        }
+        ImGui::PopID();
+    }
+    {
+        ImGui::PushID("out");
+        const ImRect r = Panel(dl, ImRect(ImVec2(main.Min.x + bandW + gap, cy0), main.Max), "OUTPUT");
+        float kx = r.Min.x;
+        auto knobAt = [&](auto&& fn) {
+            ImGui::SetCursorScreenPos(ImVec2(kx, r.Min.y));
+            fn();
+            kx += ks.x + 4.0f * s;
+        };
+        KnobStyle k;
+        k.tip = "Gain before the EQ. Lower it when bands boost, so loud parts don't clip.";
+        knobAt([&] { Knob("##pre", "PREAMP", &pb.preampDb, -30.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        k.tip = "Left/right balance.";
+        knobAt([&] { Knob("##bal", "BALANCE", &pb.balance, -1.0f, 1.0f, 0.0f, Unit::Bipolar, Scale::Linear, k); });
+        k.tip = "Extra gain on the left channel only (matches a quieter earbud).";
+        knobAt([&] { Knob("##lt", "L TRIM", &pb.channelGainDb[0], -12.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        k.tip = "Extra gain on the right channel only.";
+        knobAt([&] { Knob("##rt", "R TRIM", &pb.channelGainDb[1], -12.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        const float tw = std::max(110.0f * s, r.Max.x - kx - 4.0f * s);
+        float ty = r.Min.y;
+        auto toggleAt = [&](const char* label, int32_t* v, const char* tip) {
+            ImGui::SetCursorScreenPos(ImVec2(kx, ty));
+            Toggle(label, v, tip, tw);
+            ty += ImGui::GetFrameHeight() + 5.0f * s;
+        };
+        toggleAt("EQ on", &pb.enabled, "Turn the whole playback EQ on or off (the top-right BYPASS does the same on this page).");
+        toggleAt("Swap L/R", &pb.swapLR, "Swap the left and right channels (like Peace's Copy: L=R R=L).");
+        toggleAt("Mono", &pb.mono, "Both ears get (L+R)/2.");
+        toggleAt("Clip guard", &pb.clipGuard, "Turns the level down for a moment when the EQ would clip (no distortion, no added latency).");
+        ImGui::PopID();
+    }
+}
+
+} // namespace gib::ui
