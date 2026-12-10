@@ -70,7 +70,7 @@ the audio thread stops producing visualization data when no one is looking.
 ## Install
 
 Download **`gibAudio-<version>-Setup.exe`** from
-[Releases](https://github.com/EIegance/GibAudio/releases) and run it. It's a single
+[Releases](https://github.com/EIegance/gibAudio/releases) and run it. It's a single
 offline installer (Windows 10/11, 64-bit): pick the install folder and whether to add
 gibAudio to the Start menu, the desktop, and Windows startup.
 

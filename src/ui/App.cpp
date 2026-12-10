@@ -1746,10 +1746,17 @@ void App::settingsModal() {
 
     // ---- window
     heading("WINDOW");
-    changed |= option("Close to tray", &closeToTray_,
-                      "The close button hides gibAudio to the notification area (next to the clock) instead of quitting.\n"
-                      "Quit from the tray icon's menu.", "the X button keeps gibAudio running");
-    changed |= option("Minimize to tray", &minimizeToTray_, "Minimizing hides the window from the taskbar; the tray icon brings it back.", nullptr);
+    // Changing either one shows the short "still running in the tray" note once more.
+    if (option("Close to tray", &closeToTray_,
+               "The close button hides gibAudio to the notification area (next to the clock) instead of quitting.\n"
+               "Quit from the tray icon's menu.", "the X button keeps gibAudio running")) {
+        changed = true;
+        trayHintShown_ = false;
+    }
+    if (option("Minimize to tray", &minimizeToTray_, "Minimizing hides the window from the taskbar; the tray icon brings it back.", nullptr)) {
+        changed = true;
+        trayHintShown_ = false;
+    }
     changed |= option("Always on top", &alwaysOnTop_, "Keep the gibAudio window above other windows.", nullptr);
 
     // ---- startup

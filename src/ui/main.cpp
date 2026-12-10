@@ -57,6 +57,7 @@ gib::ui::App* g_app = nullptr;
 bool g_quitting = false;
 bool g_trayOn = false;
 UINT g_taskbarCreated = 0;
+constexpr UINT_PTR kTrayRetryTimer = 1;
 NOTIFYICONDATAW g_nid{};
 HICON g_iconBig = nullptr, g_iconSmall = nullptr;
 
@@ -170,8 +171,7 @@ void showMainWindow(HWND hwnd) {
 void hideToTray(HWND hwnd) {
     ShowWindow(hwnd, SW_HIDE);
     if (g_app && !g_app->trayHintShown()) {
-        trayBalloon(L"gibAudio is still running",
-                    L"It keeps working from here. Click the icon to open it; right-click to quit. You can change this in Settings.");
+        trayBalloon(L"gibAudio", L"Still running in the tray.");
         g_app->setTrayHintShown();
     }
 }
@@ -333,6 +333,13 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd);
         }
         return 0;
+    case WM_TIMER:
+        if (wp == kTrayRetryTimer) {
+            if (!g_trayOn) trayAdd(hwnd);
+            if (g_trayOn) KillTimer(hwnd, kTrayRetryTimer);
+            return 0;
+        }
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -465,7 +472,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         trayAdd(hwnd);
     }
     if (selftest.empty()) {
-        const bool hidden = autostart && app.startHidden() && g_trayOn;
+        // Started with Windows: stay in the tray. At sign-in the taskbar may not be ready
+        // yet; the tray icon is then retried (kTrayRetryTimer) instead of showing the window.
+        const bool hidden = autostart && app.startHidden() && !headless;
+        if (!headless && !g_trayOn) SetTimer(hwnd, kTrayRetryTimer, 2000, nullptr);
         if (!hidden) {
             ShowWindow(hwnd, !snapshot.empty() ? SW_SHOWNOACTIVATE : autostart ? SW_SHOWMINNOACTIVE : showCmd);
             UpdateWindow(hwnd);
