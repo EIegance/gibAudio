@@ -1,5 +1,5 @@
 // gibAudio - 2x/4x oversampling with polyphase halfband FIR filters.
-// Linear phase, ~80 dB image rejection; latency ~31 samples (2x) at the base rate.
+// Linear phase, ~80 dB image rejection; latency 30.5 samples (2x) / 37.75 (4x) at the base rate.
 #pragma once
 #include <vector>
 
@@ -34,7 +34,8 @@ public:
     void setFactor(int factorLog2);
     void reset();
     int factor() const { return 1 << log2_; }
-    float latencySamples() const;   // at the base rate
+    float latencySamples() const { return latencySamples(log2_); }   // at the base rate
+    float latencySamples(int factorLog2) const;   // ...of another factor (after prepare)
     void up(const float* in, float* out, int n);     // out holds n * factor()
     void down(const float* in, float* out, int n);   // in holds n * factor()
 

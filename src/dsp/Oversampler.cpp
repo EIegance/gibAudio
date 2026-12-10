@@ -86,10 +86,12 @@ void Oversampler::reset() {
     s2_.reset();
 }
 
-float Oversampler::latencySamples() const {
-    if (log2_ == 0) return 0.0f;
-    float l = (float)s1_.centerDelay();                 // 2 * c1 at 2x == c1 at base
-    if (log2_ == 2) l += s2_.centerDelay() * 0.5f;      // 2 * c2 at 4x == c2 / 2 at base
+float Oversampler::latencySamples(int factorLog2) const {
+    // Up delays by the filter's centre c, down by c - 1 (its output lands on the even sample),
+    // both counted at the stage's high rate: (2c - 1) / 2 samples at the stage's low rate.
+    if (factorLog2 <= 0) return 0.0f;
+    float l = (float)s1_.centerDelay() - 0.5f;
+    if (factorLog2 >= 2) l += ((float)s2_.centerDelay() - 0.5f) * 0.5f;
     return l;
 }
 
