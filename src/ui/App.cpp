@@ -469,9 +469,15 @@ void App::init(const Options& o) {
         bool found = false;
         for (auto& e : apoEps_) found |= e.guid == apoGuid_;
         apoMode_ = found;
-    } else if (o.persist && !o.demo && inId_.empty() && !useDemo_ && apoEps_.size() == 1) {
-        apoMode_ = true;   // first run with the APO installed: control it by default
-        apoGuid_ = apoEps_[0].guid;
+    } else if (!o.demo && !useDemo_) {
+        // The APO already processes that mic: running the local engine on it too would
+        // process the voice twice. Control the APO instead.
+        for (auto& e : apoEps_)
+            if ((!inId_.empty() && endpointGuid(inId_) == e.guid) || (inId_.empty() && o.persist && apoEps_.size() == 1)) {
+                apoMode_ = true;
+                apoGuid_ = e.guid;
+                break;
+            }
     }
     shared_->params.write(p);
     base_ = prev_ = current();
