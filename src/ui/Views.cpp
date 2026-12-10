@@ -447,6 +447,151 @@ void denoiseView(App& a) {
 
 // =================================================================== GATE
 
+void aiView(App& a) {
+    const float s = S();
+    auto& d = a.p.ai;
+    auto& tel = a.shared().tel;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImRect area = contentArea();
+    const float gap = gapPx(), ctrlH = ctrlRowH();
+    const ImU32 ac = accent();
+    bool ch = false;
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
+    const float sideW = std::floor(286 * s);
+    const bool on = d.enabled && !a.p.bypassAll;
+    const bool gateOn = a.p.gate.enabled != 0;
+    const bool gateOpen = !gateOn || (a.histCount() && (a.histAt(a.histCount() - 1).flags & 1));
+    const float voice = on ? tel.aiVoice.load(std::memory_order_relaxed) : 0.0f;
+    const float red = on ? tel.aiReductionDb.load(std::memory_order_relaxed) : 0.0f;
+
+    // ---- history: what the network hears, and what it removes (UI-side ring, ~30 Hz)
+    constexpr int kN = 240;   // 8 s
+    static float vh[kN] = {}, rh[kN] = {};
+    static int head = 0;
+    static double lastT = 0.0;
+    const double now = ImGui::GetTime();
+    while (now - lastT >= 1.0 / 30.0) {
+        lastT = now - lastT > 1.0 ? now : lastT + 1.0 / 30.0;
+        vh[head] = voice;
+        rh[head] = red;
+        head = (head + 1) % kN;
+    }
+    const ImRect hR(top.Min, ImVec2(top.Max.x - sideW - gap, top.Max.y));
+    const ImRect r = Panel(dl, hR, "WHAT THE NETWORK HEARS  ·  LAST 8 SECONDS");
+    PlotFrame(dl, r);
+    dl->PushClipRect(r.Min, r.Max, true);
+    {
+        const float splitY = std::floor(r.Min.y + r.GetHeight() * 0.5f);
+        const ImRect vr(ImVec2(r.Min.x, r.Min.y + 18 * s), ImVec2(r.Max.x, splitY - 6 * s));
+        const ImRect rr(ImVec2(r.Min.x, splitY + 18 * s), ImVec2(r.Max.x, r.Max.y - 8 * s));
+        dl->AddLine(ImVec2(r.Min.x, splitY), ImVec2(r.Max.x, splitY), hl(30));
+        for (const float f : {0.0f, 0.5f, 1.0f}) {
+            const float y = std::floor(vr.Max.y - f * vr.GetHeight()) + 0.5f;
+            dl->AddLine(ImVec2(vr.Min.x, y), ImVec2(vr.Max.x, y), withAlpha(col::grid, f == 0.5f ? 120 : 200));
+        }
+        for (const float db : {0.0f, -20.0f, -40.0f}) {
+            const float y = std::floor(rr.Min.y + (-db / 40.0f) * rr.GetHeight()) + 0.5f;
+            dl->AddLine(ImVec2(rr.Min.x, y), ImVec2(rr.Max.x, y), withAlpha(col::grid, 200));
+            char t[16];
+            std::snprintf(t, sizeof(t), "%.0f dB", db);
+            ImGui::PushFont(fontTiny());
+            dl->AddText(ImVec2(rr.Max.x - ImGui::CalcTextSize(t).x - 6 * s, y - 12 * s), col::textFaint, t);
+            ImGui::PopFont();
+        }
+        const float dx = r.GetWidth() / (float)(kN - 1);
+        for (int i = 0; i + 1 < kN; ++i) {   // voice probability: filled columns
+            const float v0 = vh[(head + i) % kN], v1 = vh[(head + i + 1) % kN];
+            const float x0 = r.Min.x + dx * (float)i, x1 = x0 + dx;
+            const float y0 = vr.Max.y - v0 * vr.GetHeight(), y1 = vr.Max.y - v1 * vr.GetHeight();
+            dl->AddQuadFilled(ImVec2(x0, vr.Max.y), ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(x1, vr.Max.y), withAlpha(ac, 70));
+            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), ac, 1.5f * s);
+            const float q0 = rr.Min.y + std::clamp(-rh[(head + i) % kN] / 40.0f, 0.0f, 1.0f) * rr.GetHeight();
+            const float q1 = rr.Min.y + std::clamp(-rh[(head + i + 1) % kN] / 40.0f, 0.0f, 1.0f) * rr.GetHeight();
+            dl->AddQuadFilled(ImVec2(x0, rr.Min.y), ImVec2(x0, q0), ImVec2(x1, q1), ImVec2(x1, rr.Min.y), withAlpha(col::warm, 60));
+            dl->AddLine(ImVec2(x0, q0), ImVec2(x1, q1), col::warm, 1.5f * s);
+        }
+        ImGui::PushFont(fontTiny());
+        dl->AddText(ImVec2(r.Min.x + 6 * s, r.Min.y + 3 * s), ac, "VOICE  (how sure the network is that you're talking)");
+        dl->AddText(ImVec2(r.Min.x + 6 * s, splitY + 3 * s), col::warm, "REMOVED  (output vs input level)");
+        ImGui::PopFont();
+        if (!on) {
+            const char* m1 = d.enabled ? "Bypassed" : "AI Denoise is off";
+            const char* m2 = "Switch it on with the power button. It removes keyboard, fan, traffic and TV noise, and needs no learning.";
+            ImGui::PushFont(fontBold());
+            const ImVec2 ts = ImGui::CalcTextSize(m1);
+            ImGui::PopFont();
+            const ImVec2 t2 = ImGui::CalcTextSize(m2);
+            const ImVec2 c = r.GetCenter();
+            const float bw = std::max(ts.x, t2.x) * 0.5f + 18 * s, bh = (ts.y + t2.y) * 0.5f + 14 * s;
+            dl->AddRectFilled(ImVec2(c.x - bw, c.y - bh), ImVec2(c.x + bw, c.y + bh), withAlpha(col::plotBg, 235), 6 * s);
+            dl->AddRect(ImVec2(c.x - bw, c.y - bh), ImVec2(c.x + bw, c.y + bh), col::plotBorder, 6 * s);
+            ImGui::PushFont(fontBold());
+            dl->AddText(ImVec2(std::floor(c.x - ts.x * 0.5f), std::floor(c.y - ts.y - 2 * s)), col::text, m1);
+            ImGui::PopFont();
+            dl->AddText(ImVec2(std::floor(c.x - t2.x * 0.5f), std::floor(c.y + 4 * s)), col::textDim, m2);
+        }
+    }
+    dl->PopClipRect();
+    PlotFrameBorder(dl, r);
+
+    // ---- status
+    const ImRect sR(ImVec2(hR.Max.x + gap, top.Min.y), top.Max);
+    const ImRect sc = Panel(dl, sR, "STATUS");
+    {
+        float y = sc.Min.y + 4 * s;
+        auto row = [&](const char* label, const char* value, ImU32 vc) {
+            ImGui::PushFont(fontSmall());
+            dl->AddText(ImVec2(sc.Min.x, y + 3 * s), col::textDim, label);
+            ImGui::PopFont();
+            ImGui::PushFont(fontBold());
+            const ImVec2 ts = ImGui::CalcTextSize(value);
+            dl->AddText(ImVec2(sc.Max.x - ts.x, y), vc, value);
+            ImGui::PopFont();
+            y += 26 * s;
+        };
+        char t[64];
+        const char* state = !on ? "off" : gateOpen ? "listening" : "resting";
+        row("NETWORK", state, !on ? col::textFaint : gateOpen ? col::open : col::textDim);
+        std::snprintf(t, sizeof(t), "%.0f %%", voice * 100.0f);
+        row("VOICE", on ? t : "-", ac);
+        std::snprintf(t, sizeof(t), "%.1f dB", red);
+        row("REMOVED", on ? t : "-", col::warm);
+        std::snprintf(t, sizeof(t), "+%.0f ms", d.enabled ? 30.0f : 0.0f);
+        row("ADDED DELAY", t, col::text);
+        std::snprintf(t, sizeof(t), "%.2f %%", tel.moduleLoad[kModAi].load(std::memory_order_relaxed) * 100.0f);
+        row("CPU NOW", t, col::text);
+        y += 6 * s;
+        panelText(ImRect(ImVec2(sc.Min.x, y), sc.Max),
+                  gateOn ? "The network only runs while the gate is open. Between phrases it rests and costs almost nothing."
+                         : "The gate is off, so the network runs all the time (about 1 % of one core). Turn the gate on and it rests "
+                           "between phrases.",
+                  true);
+    }
+
+    // ---- controls
+    const float by = top.Max.y + gap;
+    float bx = area.Min.x;
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(1, 100.0f), area.Max.y));
+        const ImRect c = Panel(dl, pr, "AMOUNT");
+        KnobRow row(c, 1, 100.0f);
+        row.place();
+        ch |= Knob("strength", "STRENGTH", &d.strength, 0.0f, 1.0f, 1.0f, Unit::Percent, Scale::Linear,
+                   row.style("How much of the cleaned voice you hear. 100 % = fully cleaned. Lower it to keep a little of the room "
+                             "(at 50 % noise drops by about 6 dB) if your voice sounds processed."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), area.Max);
+        const ImRect c = Panel(dl, pr, "HOW IT WORKS");
+        panelText(c, "A small neural network (RNNoise, by Xiph) trained on thousands of hours of speech and noise decides, 100 times a "
+                     "second and for each part of the spectrum, what is voice and what is noise. It handles noise that changes - "
+                     "keyboards, fans, traffic, a TV - which the learned-profile Denoise can't, and needs no learning.\n\n"
+                     "It sits after the gate and adds a fixed ~30 ms delay while on. Use it with or instead of Denoise.");
+    }
+    if (ch) a.commit();
+}
+
 void gateView(App& a) {
     const float s = S();
     [[maybe_unused]] const float lw = s * spec().line;

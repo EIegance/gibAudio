@@ -61,6 +61,7 @@ Source: "{#Stage}\apo\gibAudioApo.dll"; DestDir: "{app}\apo"; Flags: ignoreversi
 Source: "{#Stage}\presets\*"; DestDir: "{app}\presets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; factory presets are replaced wholesale on upgrade (user presets live in %APPDATA%)

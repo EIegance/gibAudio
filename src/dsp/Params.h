@@ -6,7 +6,7 @@
 
 namespace gib {
 
-constexpr uint32_t kParamsSchema = 3;
+constexpr uint32_t kParamsSchema = 4;
 
 enum class ChannelMode : int32_t { MonoLeft = 0, MonoRight, MonoSum, Count };
 
@@ -91,6 +91,12 @@ struct DenoiseParams {
     float floorDb[kDenoiseBands] = {-90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90};
 };
 
+// AI noise removal (RNNoise, see AiDenoise.h): after the gate, ~30 ms latency while on.
+struct AiDenoiseParams {
+    int32_t enabled = 0;
+    float strength = 1.0f;        // 0..1: mix of the cleaned and the original voice (1 = fully cleaned)
+    float reserved[2] = {};
+};
 enum class SatStyle : int32_t { WarmTube = 0, Tape, TubeDrive, SoftClip, HardClip, Foldback, Count };
 
 struct SatBand {
@@ -126,6 +132,7 @@ struct VoiceParams {
     InputParams input;
     DenoiseParams denoise;
     GateParams gate;
+    AiDenoiseParams ai;
     EqParams eq;
     CompParams comp;
     SatParams sat;

@@ -276,6 +276,7 @@ private:
 // Module views (Views.cpp). Each fills the area under the module header.
 void inputView(App& a);
 void denoiseView(App& a);
+void aiView(App& a);
 void gateView(App& a);
 void eqView(App& a);
 void compView(App& a);

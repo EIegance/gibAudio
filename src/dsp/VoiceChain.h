@@ -1,9 +1,10 @@
-// gibAudio - the voice chain: Input -> Denoise -> Gate -> EQ -> Compressor -> Color -> Output.
+// gibAudio - the voice chain: Input -> Denoise -> Gate -> AI Denoise -> EQ -> Compressor -> Color -> Output.
 //
 // The gate runs first so that (a) it judges the raw mic level and (b) once it has
 // fully closed, everything after it is skipped: background noise between sentences
 // costs almost no CPU.
 #pragma once
+#include "dsp/AiDenoise.h"
 #include "dsp/Compressor.h"
 #include "dsp/Denoiser.h"
 #include "dsp/Equalizer.h"
@@ -42,6 +43,8 @@ private:
     float inGain_ = 1.0f, outGain_ = 1.0f;
     Denoiser denoise_;
     Gate gate_;
+    AiDenoiser ai_;
+    int closedRun_ = 0;   // samples since the gate fully closed
     Equalizer eq_;
     Compressor comp_;
     Saturator sat_;

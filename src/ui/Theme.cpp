@@ -1,4 +1,5 @@
 #include "ui/Theme.h"
+#include "engine/SharedState.h"
 #include <windows.h>
 #include <algorithm>
 #include <string>
@@ -643,8 +644,11 @@ void endScreenInk() {
 ImU32 bandColor(int i, int alpha) { return withAlpha(g_band[i & 7], alpha); }
 
 ImU32 moduleColor(int module, int alpha) {
-    if (module < 0 || module >= kModuleColors) return withAlpha(col::accent, alpha);
-    return withAlpha(g_module[module], alpha);
+    // Styles define 7 module colors (input, denoise, gate, eq, comp, color, output); AI Denoise
+    // shares Denoise's: both remove noise.
+    static constexpr int kSlot[kNumModules] = {0, 1, 2, 1, 3, 4, 5, 6};
+    if (module < 0 || module >= kNumModules) return withAlpha(col::accent, alpha);
+    return withAlpha(g_module[kSlot[module]], alpha);
 }
 
 int uiStyleCount() { return kStyleCount; }

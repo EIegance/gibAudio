@@ -66,6 +66,9 @@ template <typename V> void visit(VoiceParams& p, V&& v) {
     v("gate.schp.on", p.gate.sidechainHpEnabled);
     v("gate.schp.freq", p.gate.sidechainHpHz);
 
+    v("ai.on", p.ai.enabled);
+    v("ai.strength", p.ai.strength);
+
     v("eq.on", p.eq.enabled);
     v("eq.output", p.eq.outputDb);
     for (int i = 0; i < kEqBands; ++i) {

@@ -10,7 +10,7 @@
 
 namespace gib {
 
-enum ModuleId : int { kModInput = 0, kModDenoise, kModGate, kModEq, kModComp, kModColor, kModOutput, kNumModules };
+enum ModuleId : int { kModInput = 0, kModDenoise, kModGate, kModAi, kModEq, kModComp, kModColor, kModOutput, kNumModules };
 
 // Seqlock-protected parameter block. Single writer (UI), any number of readers.
 struct ParamBlock {
@@ -96,6 +96,8 @@ struct Telemetry {
     std::atomic<float> denoiseBandDb[kDenoiseBands]{};    // current band level
     std::atomic<float> denoiseGainDb[kDenoiseBands]{};    // current band attenuation (<= 0)
     std::atomic<uint32_t> learnDone{0};                   // == learnRequest when finished
+    std::atomic<float> aiVoice{0};                        // AI denoise: the network's voice probability, 0..1
+    std::atomic<float> aiReductionDb{0};                  // AI denoise: output vs input of the last frame
     std::atomic<float> learnProgress{0};                  // 0..1 while learning
     std::atomic<float> learnedFloorDb[kDenoiseBands]{};   // result; UI copies into params
 };

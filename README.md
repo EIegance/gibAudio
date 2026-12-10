@@ -9,7 +9,7 @@ while you game.
 
 ## Features
 
-- **Denoise → Gate → EQ → Compressor → Color → Output.** The gate runs first, and while it's
+- **Denoise → Gate → AI Denoise → EQ → Compressor → Color → Output.** While the gate is
   closed everything after it sleeps, so background noise between sentences costs
   almost no CPU.
 - **Noise gate**: open/close thresholds (hysteresis), attack/hold/release, range,
@@ -34,6 +34,10 @@ while you game.
   noise reducer (~250 frequency slices, Wiener gain with decision-directed SNR), so
   noise is reduced *under* your voice and in word tails, not only in pauses like a
   gate. ~0.25% CPU; adds ~11 ms (Quality) or ~5 ms (Fast) latency while on.
+- **AI Denoise** (optional, off by default): Xiph's RNNoise neural network removes noise
+  that changes (keyboards, fans, traffic, a TV) and needs no learning. It sits after the
+  gate, so it only runs while you talk: ~0.7-0.9% CPU then, almost nothing between
+  phrases. Adds a fixed ~30 ms latency while on; STRENGTH blends in the original.
 - **Presets**: 18 full-chain voice presets (podcast, streamer, deep/bright voice,
   noisy room, whisper, vintage, telephone...) plus teaching presets for every module,
   and your own presets. Undo/redo (Ctrl+Z / Ctrl+Y) for every change, reset per knob,
@@ -151,9 +155,10 @@ Installer: `scripts\package.ps1` builds Release into `build\pkg`, runs every tes
 `dist\gibAudio-<version>-Setup.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 (`winget install JRSoftware.InnoSetup`). The version is `GIB_VERSION_LABEL` in `CMakeLists.txt`.
 
-Developer flags: `--module gate|eq|comp|color|input|output`, `--set key=value`,
+Developer flags: `--module input|denoise|gate|ai|eq|comp|color|output`, `--set key=value`,
 `--snapshot out.png` (renders ~2 s of the demo and saves a screenshot), `--live`.
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
+GPL-3.0. See [LICENSE](LICENSE). Bundled third-party code (RNNoise, Dear ImGui) keeps its
+own license: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

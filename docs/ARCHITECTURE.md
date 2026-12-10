@@ -31,6 +31,9 @@ and later also on your speaker/headphone output (replacing Equalizer APO + Peace
   │
  Gate  ── sidechain HPF, open/close thresholds (hysteresis), attack/hold/release, range
   │        └─ when fully closed: modules below are skipped (idle skip)
+ AI    ── optional RNNoise (Xiph, 48 kHz / 10 ms frames, resampled around it at other
+  │        rates); fixed ~30 ms latency while on; the network is not run while the
+  │        gate is closed (the dry signal passes, crossfaded on transitions)
  EQ    ── 8 bands: bell, shelves, low/high cut (12–48 dB/oct), notch
   │
  Comp  ── feed-forward, soft knee, log-domain smooth branching detector, mix
@@ -45,7 +48,9 @@ and later also on your speaker/headphone output (replacing Equalizer APO + Peace
 
 Why this order: the gate goes first so it reacts to the raw mic level (EQ and
 compression would change what "background noise" looks like) and so downstream
-modules can sleep while it's closed. EQ before compression means corrective cuts
+modules can sleep while it's closed. AI Denoise comes right after the gate for the same
+reason: the network is the most expensive module, and between phrases there is nothing
+for it to do. EQ before compression means corrective cuts
 (rumble, mud) don't drive the compressor. Color last so saturation reacts to the
 already-controlled dynamics, which is the usual vocal-chain choice. Module
 reordering is on the roadmap for users who want saturation before compression.

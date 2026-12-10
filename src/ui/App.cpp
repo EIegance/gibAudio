@@ -91,6 +91,11 @@ const ModuleInfo kModules[kNumModules] = {
      "2. Talk: the gate should open instantly and stay open between words. If word endings get cut, raise HOLD or RELEASE.\n"
      "3. RANGE is how much the closed gate turns the mic down (-70 dB = silent, -20 dB = just quieter).\n\n"
      "Sidechain HPF makes the gate ignore rumble and desk thumps when deciding to open."},
+    {"AI DENOISE", "AI DENOISE", "A neural network removes noise that changes - keyboards, fans, traffic, a TV. Runs only while the gate is open.",
+     "1. Switch it on: no learning needed.\n"
+     "2. STRENGTH: 100 % removes as much as it can; lower it if your voice starts to sound processed.\n\n"
+     "It sits after the gate: between phrases the gate already mutes the room, so the network rests and costs almost no CPU. "
+     "Adds a fixed ~30 ms delay while on. Works with or instead of Denoise (Denoise: steady noise, lower delay)."},
     {"EQ", "EQUALIZER", "Shapes the tone. Drag the numbered nodes; the bright curve is the total response.",
      "Drag a node: frequency and gain. Mouse wheel over a node: Q (width). Shift = fine.\n"
      "Double-click empty space: add a band. Double-click a node: turn it on/off. Right-click a node: type and slope.\n\n"
@@ -1035,6 +1040,7 @@ void App::frame(float dt) {
     switch (module) {
     case kModInput: inputView(*this); break;
     case kModDenoise: denoiseView(*this); break;
+    case kModAi: aiView(*this); break;
     case kModGate: gateView(*this); break;
     case kModEq: eqView(*this); break;
     case kModComp: compView(*this); break;
@@ -1197,6 +1203,10 @@ void App::topBar(float height) {
     st.enabled = true;
     if (IconButton("##settings", Icon::Gear, "Settings: look, tray, start with Windows", st)) openSettings_ = true;
     if (opt_.debugOpen == "settings" && frameNo_ == 10) openSettings_ = true;
+    if (opt_.debugOpen == "ai-on" && frameNo_ == 2) {   // screenshot aid: AI Denoise switched on
+        p.ai.enabled = 1;
+        commit();
+    }
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     IconButton("##help", Icon::Help,
                "gibAudio processes your mic through the chain below, left to right:\n"
@@ -1880,7 +1890,7 @@ void App::chainStrip(float h) {
     const float arrowW = 16.0f * s;
     const float w = std::floor((ImGui::GetContentRegionAvail().x - arrowW * ((float)kNumModules - 1)) / (float)kNumModules);
     h -= 3.0f * s;   // room for the drop shadow
-    int32_t* power[kNumModules] = {nullptr, &p.denoise.enabled, &p.gate.enabled, &p.eq.enabled, &p.comp.enabled, &p.sat.enabled, nullptr};
+    int32_t* power[kNumModules] = {nullptr, &p.denoise.enabled, &p.gate.enabled, &p.ai.enabled, &p.eq.enabled, &p.comp.enabled, &p.sat.enabled, nullptr};
     const bool idle = shared_->tel.idle.load(std::memory_order_relaxed) != 0;
     const HistoryEntry last = histCount() ? histAt(histCount() - 1) : HistoryEntry{};
 
@@ -1899,7 +1909,7 @@ void App::chainStrip(float h) {
         const bool hov = ImGui::IsItemHovered();
         const bool sel = module == m;
         const bool on = (!power[m] || *power[m]) && !p.bypassAll;
-        const bool sleeping = idle && m >= kModEq && m <= kModColor && on;
+        const bool sleeping = idle && m >= kModAi && m <= kModColor && on;
         if (hov && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", kModules[m].summary);
 
         const ImRect r(pos, ImVec2(pos.x + w, pos.y + h));
@@ -1932,6 +1942,13 @@ void App::chainStrip(float h) {
             const bool open = last.flags & 1;
             std::snprintf(info, sizeof(info), "%s", open ? "OPEN" : "CLOSED");
             infoCol = open ? col::open : col::closed;
+            break;
+        }
+        case kModAi: {
+            const float v = shared_->tel.aiVoice.load(std::memory_order_relaxed);
+            const float rd = shared_->tel.aiReductionDb.load(std::memory_order_relaxed);
+            std::snprintf(info, sizeof(info), "%.1f dB · +30 ms", rd);
+            if (v > 0.5f) infoCol = mc;
             break;
         }
         case kModEq: {
@@ -1993,7 +2010,7 @@ void App::moduleHeader(float h) {
     const float w = ImGui::GetContentRegionAvail().x;
     const ModuleInfo& info = kModules[module];
     const ImU32 ac = moduleColor(module);
-    int32_t* power[kNumModules] = {nullptr, &p.denoise.enabled, &p.gate.enabled, &p.eq.enabled, &p.comp.enabled, &p.sat.enabled, nullptr};
+    int32_t* power[kNumModules] = {nullptr, &p.denoise.enabled, &p.gate.enabled, &p.ai.enabled, &p.eq.enabled, &p.comp.enabled, &p.sat.enabled, nullptr};
     const float bs = std::floor(26.0f * s);
     const float cy = std::floor(p0.y + (h - bs) * 0.5f);
     float x = p0.x;

@@ -110,6 +110,7 @@ void resetModuleToDefault(VoiceParams& p, int module, bool keepLearnedProfile) {
         break;
     }
     case kModGate: p.gate = d.gate; break;
+    case kModAi: p.ai = d.ai; break;
     case kModEq: p.eq = d.eq; break;
     case kModComp: p.comp = d.comp; break;
     case kModColor: p.sat = d.sat; break;
@@ -123,6 +124,7 @@ bool moduleEquals(const VoiceParams& a, const VoiceParams& b, int module) {
     case kModInput: return std::memcmp(&a.input, &b.input, sizeof(a.input)) == 0;
     case kModDenoise: return std::memcmp(&a.denoise, &b.denoise, sizeof(a.denoise)) == 0;
     case kModGate: return std::memcmp(&a.gate, &b.gate, sizeof(a.gate)) == 0;
+    case kModAi: return std::memcmp(&a.ai, &b.ai, sizeof(a.ai)) == 0;
     case kModEq: return std::memcmp(&a.eq, &b.eq, sizeof(a.eq)) == 0;
     case kModComp: return std::memcmp(&a.comp, &b.comp, sizeof(a.comp)) == 0;
     case kModColor: return std::memcmp(&a.sat, &b.sat, sizeof(a.sat)) == 0;
@@ -217,7 +219,8 @@ int PresetLibrary::find(int cat, const std::string& name, bool user) const {
 
 void PresetLibrary::apply(int cat, const Preset& preset, VoiceParams& p) {
     if (cat == kCatChain) {
-        for (int m = kModDenoise; m < kNumModules; ++m) resetModuleToDefault(p, m, true);
+        for (int m = kModDenoise; m < kNumModules; ++m)
+            if (m != kModAi) resetModuleToDefault(p, m, true);   // AI Denoise is the user's choice, not part of a sound
     } else {
         for (int m = 0; m < kNumModules; ++m)
             if (presetCatForModule(m) == cat) resetModuleToDefault(p, m, true);

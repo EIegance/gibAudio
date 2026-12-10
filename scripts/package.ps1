@@ -17,7 +17,7 @@ $num = [regex]::Match($label, '^\d+\.\d+\.\d+').Value + '.0'
 if (-not $label) { throw 'no version in gib_version.h' }
 
 # Tests must pass before anything ships.
-foreach ($t in 'gibdsp_tests', 'playback_tests', 'enhance_tests', 'apo_host_test') {
+foreach ($t in 'gibdsp_tests', 'playback_tests', 'enhance_tests', 'ai_denoise_tests', 'apo_host_test') {
     & (Join-Path $build "$t.exe") | Out-Null
     if ($LASTEXITCODE) { throw "$t failed ($LASTEXITCODE)" }
 }
@@ -35,6 +35,7 @@ foreach ($f in 'gibAudio.exe', 'gibAudioApoSetup.exe') { Copy-Item (Join-Path $b
 Copy-Item (Join-Path $build 'gibAudioApo.dll') (Join-Path $stage 'apo\gibAudioApo.dll')
 Copy-Item -Recurse (Join-Path $build 'presets') (Join-Path $stage 'presets')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
+Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') (Join-Path $stage 'THIRD_PARTY_NOTICES.md')
 Copy-Item (Join-Path $root 'README.md') $stage
 
 # Inno Setup (winget install JRSoftware.InnoSetup)

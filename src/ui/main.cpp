@@ -284,7 +284,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int moduleFromName(const std::wstring& n) {
-    const wchar_t* names[] = {L"input", L"denoise", L"gate", L"eq", L"comp", L"color", L"output"};
+    const wchar_t* names[] = {L"input", L"denoise", L"gate", L"ai", L"eq", L"comp", L"color", L"output"};
+    static_assert(std::size(names) == gib::kNumModules);
     for (int i = 0; i < gib::kNumModules; ++i)
         if (n == names[i]) return i;
     return gib::kModGate;

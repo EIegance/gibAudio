@@ -27,6 +27,7 @@ void VoiceChain::prepare(double fs) {
     fs_ = fs;
     denoise_.prepare(fs);
     gate_.prepare(fs);
+    ai_.prepare(fs, kSubBlock);
     eq_.prepare(fs);
     comp_.prepare(fs);
     sat_.prepare(fs, kSubBlock);
@@ -41,6 +42,7 @@ void VoiceChain::setParams(const VoiceParams& p) {
     outGain_ = dbToLin(p.output.gainDb);
     denoise_.setParams(p.denoise);
     gate_.setParams(p.gate);
+    ai_.setParams(p.ai);
     eq_.setParams(p.eq);
     comp_.setParams(p.comp);
     sat_.setParams(p.sat);
@@ -49,7 +51,7 @@ void VoiceChain::setParams(const VoiceParams& p) {
 
 float VoiceChain::latencySamples() const {
     if (p_.bypassAll) return 0.0f;
-    return (p_.sat.enabled ? sat_.latencySamples() : 0.0f) + (float)denoise_.latencySamples();
+    return (p_.sat.enabled ? sat_.latencySamples() : 0.0f) + (float)denoise_.latencySamples() + (float)ai_.latencySamples();
 }
 
 void VoiceChain::process(const float* in, int inCh, float* out, int outCh, int frames, SharedState* tel) {
@@ -102,15 +104,22 @@ void VoiceChain::processSub(float* x, int n, SharedState* tel) {
     if (tel) {
         tel->preScope.push(x, n);
         h.inDb = linToDb(peakOf(x, n));
-        t[1] = Clock::now();
+        t[kModInput + 1] = Clock::now();
     }
 
     denoise_.process(x, n);   // no-op unless enabled+learned or learning
-    if (timing) t[2] = Clock::now();
+    if (timing) t[kModDenoise + 1] = Clock::now();
     if (p_.gate.enabled) gate_.process(x, n);
-    if (timing) t[3] = Clock::now();
+    if (timing) t[kModGate + 1] = Clock::now();
 
-    const bool idleNow = p_.gate.enabled && gate_.fullyClosed();
+    const bool closed = p_.gate.enabled && gate_.fullyClosed();
+    closedRun_ = closed ? std::min(closedRun_ + n, 1 << 30) : 0;
+    // The AI stage skips its network while the gate is closed...
+    ai_.process(x, n, !closed);
+    if (timing) t[kModAi + 1] = Clock::now();
+    // ...and delays the audio, so what comes out of it still carries the gate's last
+    // ~30 ms: keep the rest of the chain awake until that has passed too.
+    const bool idleNow = closed && closedRun_ > ai_.latencySamples();
     if (!idleNow && idle_) {   // waking up: downstream state is stale
         eq_.reset();
         comp_.reset();
@@ -119,17 +128,17 @@ void VoiceChain::processSub(float* x, int n, SharedState* tel) {
     idle_ = idleNow;
 
     if (!idle_ && p_.eq.enabled) eq_.process(x, n);
-    if (timing) t[4] = Clock::now();
+    if (timing) t[kModEq + 1] = Clock::now();
     if (!idle_ && p_.comp.enabled) comp_.process(x, n);
-    if (timing) t[5] = Clock::now();
+    if (timing) t[kModComp + 1] = Clock::now();
     if (!idle_ && p_.sat.enabled) sat_.process(x, n);
-    if (timing) t[6] = Clock::now();
+    if (timing) t[kModColor + 1] = Clock::now();
 
     for (int i = 0; i < n; ++i) x[i] *= outGain_;
     if (p_.output.softClip)
         for (int i = 0; i < n; ++i) x[i] = softClip(x[i]);
     if (!timing) return;
-    t[7] = Clock::now();
+    t[kModOutput + 1] = Clock::now();
 
     // ---- telemetry (only while the UI is visible)
     h.gateDetDb = p_.gate.enabled ? gate_.detectorDb() : h.inDb;
@@ -151,6 +160,8 @@ void VoiceChain::processSub(float* x, int n, SharedState* tel) {
     }
     tel->tel.totalLoad.store(total, std::memory_order_relaxed);
     tel->tel.idle.store(idle_ ? 1u : 0u, std::memory_order_relaxed);
+    tel->tel.aiVoice.store(ai_.voiceProbability(), std::memory_order_relaxed);
+    tel->tel.aiReductionDb.store(ai_.reductionDb(), std::memory_order_relaxed);
     for (int b = 0; b < kDenoiseBands; ++b) {
         tel->tel.denoiseBandDb[b].store(denoise_.bandDb(b), std::memory_order_relaxed);
         tel->tel.denoiseGainDb[b].store(denoise_.bandGainDb(b), std::memory_order_relaxed);

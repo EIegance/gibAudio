@@ -20,7 +20,8 @@
 - [ ] Coexistence with Equalizer APO (don't install on the same endpoint, or chain it)
 
 ## Phase 3: more voice tools
-- [ ] RNNoise denoise module (optional, bypassable, ~10 ms latency)
+- [x] RNNoise AI denoise module (optional, after the gate, sleeps while it is closed, ~30 ms latency)
+- [ ] AI denoise "low latency" option (~20 ms, without RNNoise's look-ahead frame)
 - [ ] Color: modulation (envelope follower / LFO → drive, mix)
 - [ ] De-esser, limiter
 - [ ] Module reordering
