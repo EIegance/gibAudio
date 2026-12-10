@@ -33,6 +33,7 @@ public:
         bool learnAtStart = false;  // --learn: start a noise-profile capture right away (screenshots)
         std::string debugOpen;      // --ui-open (screenshots): chainpresets | presets | save | resetall | knobedit
         bool apo = false;           // --apo: control the installed APO instead of the local engine
+        int layout = -1;            // --layout N: experimental layout (0 = classic, 1-8 = concept N; -1 = from settings)
     };
 
     void init(const Options& o);
@@ -113,7 +114,13 @@ public:
     const UndoHistory& history() const { return history_; }
     PresetLibrary& presets() { return presets_; }
 
+    // ---- experimental layouts (Layouts.h; Settings > LAYOUT (PREVIEW), --layout N)
+    int layout() const { return layout_; }
+    void modulePanel(const ImRect& r);          // the selected module: frame, header, full view
+
 private:
+    friend struct Layouts;
+    int32_t layout_ = 0;
     // ---- audio engine plumbing (App.cpp, "AUDIO ENGINE" section). Everything that
     // knows about WasapiEngine / devices lives there, behind these few functions.
     void engineInit();
@@ -272,6 +279,13 @@ private:
     std::string pbSetupWhat_;
     PlaybackParams pbSaved_;                               // last pb that was marked for saving
 };
+
+// What the modules are (App.cpp). modulePower: the module's on/off parameter, nullptr = always on.
+int32_t* modulePower(VoiceParams& p, int module);
+const char* moduleName(int module);      // chain strip: "GATE"
+const char* moduleTitle(int module);     // header: "NOISE GATE"
+const char* moduleSummary(int module);   // one line
+const char* moduleHelp(int module);      // "?" tooltip
 
 // Module views (Views.cpp). Each fills the area under the module header.
 void inputView(App& a);

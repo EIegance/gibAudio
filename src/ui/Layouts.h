@@ -1,0 +1,68 @@
+// gibAudio - experimental layouts (Settings > LAYOUT (PREVIEW), --layout N).
+//
+// The classic layout stays the default. Each layout here is a different arrangement of
+// the same engine, parameters, presets and module views, built to be tried hands-on.
+// The numbers are the concept numbers of docs/design/layouts/round1.
+//
+// `Layouts` is a friend of App: its functions are the layouts' code, kept out of App.cpp.
+#pragma once
+#include "ui/App.h"
+#include "ui/Widgets.h"
+#include <imgui_internal.h>
+#include <map>
+#include <string>
+
+namespace gib::ui {
+
+enum LayoutId : int {
+    kLayoutClassic = 0,
+    kLayoutRack = 1,
+    kLayoutSimple = 2,
+    kLayoutSidebar = 3,
+    kLayoutPedalboard = 4,
+    kLayoutMini = 5,
+    kLayoutDashboard = 6,
+    kLayoutConsole = 7,
+    kLayoutPlayback2 = 8,
+    kNumLayouts
+};
+
+struct Layouts {
+    // ---- hooks called by App (App.cpp)
+    static int valid(int layout);                                    // a layout that is built, else classic
+    static bool built(int layout);
+    static const char* name(int layout);
+    static const char* description(int layout);
+    static bool frame(App& a, float dt);                             // true: the layout drew the whole window
+    static bool middle(App& a, const ImRect& area, float dt);        // true: the layout drew the area between top bar and status bar
+    static bool wantSpectra(const App& a);                           // the layout shows the EQ spectra whatever module is selected
+    static bool settingsUi(App& a, float width, float height);       // the card in Settings; true when changed
+    static void load(App& a, const std::map<std::string, std::string>& kv);
+    static std::string save(const App& a);
+
+    // ---- the layouts
+    static void pedalboard(App& a, const ImRect& area, float dt);    // Pedalboard.cpp
+    static void pedalLoad(const std::map<std::string, std::string>& kv);
+    static std::string pedalSave();
+
+    // ---- shared parts (LayoutParts.cpp)
+    // Short live status of a module ("OPEN", "-3.2 dB", "bypassed"), as the chain strip shows it.
+    static void moduleStatus(App& a, int module, char* buf, size_t size, ImU32* color);
+    static bool moduleOn(App& a, int module);                        // switched on and the chain not bypassed
+    // A module's live display in any rect: gate activity, EQ curve, compressor history... Drawing only
+    // (no items), so it also works in a tooltip. `detail`: grid labels and legends (large rects).
+    static void moduleScreen(App& a, int module, const ImRect& r, bool detail);
+    // The 1-3 controls that matter most, for compact surfaces.
+    struct KeyKnob {
+        const char* id;
+        const char* label;
+        float* v;
+        float vmin, vmax, def;
+        Unit unit;
+        Scale scale;
+        const char* tip;
+    };
+    static int keyKnobs(App& a, int module, KeyKnob out[3]);
+};
+
+} // namespace gib::ui

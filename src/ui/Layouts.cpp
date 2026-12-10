@@ -1,0 +1,94 @@
+// gibAudio - experimental layouts: which one is active, the list in Settings, and the
+// hooks App calls. The layouts themselves are in their own files (Pedalboard.cpp, ...).
+#include "ui/Layouts.h"
+#include "ui/Theme.h"
+#include "ui/Widgets.h"
+#include <algorithm>
+#include <cstdio>
+
+namespace gib::ui {
+
+namespace {
+
+float S() { return ImGui::GetFontSize() / 15.0f; }
+
+struct LayoutInfo {
+    const char* name;
+    const char* description;
+    bool built;
+};
+// Indexed by LayoutId. Listed in Settings in this order.
+const LayoutInfo kLayouts[kNumLayouts] = {
+    {"Classic", "Top bar, chain strip, one module at a time.", true},
+    {"Rack", "Every module as a rack unit in one column.", false},
+    {"Simple", "Four macro knobs and voice tiles.", false},
+    {"Sidebar", "Chain and presets in a left rail.", false},
+    {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
+    {"Mini", "A small always-on-top strip or tile.", false},
+    {"Dashboard", "Mic and playback side by side.", false},
+    {"Console", "The chain as channel strips.", false},
+    {"Playback v2", "Reorganised playback page.", false},
+};
+
+} // namespace
+
+bool Layouts::built(int l) { return l >= 0 && l < kNumLayouts && kLayouts[l].built; }
+int Layouts::valid(int l) { return built(l) ? l : (int)kLayoutClassic; }
+const char* Layouts::name(int l) { return kLayouts[l >= 0 && l < kNumLayouts ? l : 0].name; }
+const char* Layouts::description(int l) { return kLayouts[l >= 0 && l < kNumLayouts ? l : 0].description; }
+
+bool Layouts::frame(App&, float) { return false; }
+
+bool Layouts::middle(App& a, const ImRect& area, float dt) {
+    if (a.page != 0) return false;   // the playback page is the same in these layouts
+    switch (a.layout_) {
+    case kLayoutPedalboard: pedalboard(a, area, dt); return true;
+    default: return false;
+    }
+}
+
+bool Layouts::wantSpectra(const App& a) { return a.layout_ == kLayoutPedalboard && a.page == 0; }
+
+bool Layouts::settingsUi(App& a, float width, float height) {
+    const float s = S();
+    bool changed = false;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    dl->AddRect(p0, ImVec2(p0.x + width, p0.y + height), col::border, 6.0f * s);
+    ImGui::PushFont(fontSmallBold());
+    dl->AddText(ImVec2(p0.x + 10.0f * s, p0.y + 9.0f * s), accent(), "LAYOUT (PREVIEW)");
+    ImGui::PopFont();
+    ImGui::BeginGroup();
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + 10.0f * s, p0.y + 30.0f * s));
+    // One row (the settings window is already tall): a list of the layouts that are built.
+    auto title = [](int i, char* buf, size_t size) {
+        if (i == 0) std::snprintf(buf, size, "%s", kLayouts[i].name);
+        else std::snprintf(buf, size, "%d  %s", i, kLayouts[i].name);
+    };
+    char cur[48];
+    title(a.layout_, cur, sizeof(cur));
+    if (ComboBegin("##layout", cur, std::min(width - 20.0f * s, 260.0f * s))) {
+        for (int i = 0; i < kNumLayouts; ++i) {
+            if (!kLayouts[i].built) continue;
+            char t[48];
+            title(i, t, sizeof(t));
+            if (ImGui::Selectable(t, a.layout_ == i) && a.layout_ != i) {
+                a.layout_ = i;
+                changed = true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kLayouts[i].description);
+        }
+        ImGui::EndCombo();
+    }
+    Tip("Layout concepts to try. They all drive the same engine, presets and settings; switch back any time.");
+    ImGui::SetCursorScreenPos(p0);
+    ImGui::Dummy(ImVec2(width, height));
+    ImGui::EndGroup();
+    return changed;
+}
+
+void Layouts::load(App&, const std::map<std::string, std::string>& kv) { pedalLoad(kv); }
+
+std::string Layouts::save(const App&) { return pedalSave(); }
+
+} // namespace gib::ui
