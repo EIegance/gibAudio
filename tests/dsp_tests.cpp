@@ -1,4 +1,4 @@
-// GibAudio - offline DSP tests. Exit code = number of failures.
+// gibAudio - offline DSP tests. Exit code = number of failures.
 #include "dsp/Biquad.h"
 #include "dsp/TestSignal.h"
 #include "dsp/VoiceChain.h"

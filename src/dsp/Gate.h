@@ -1,4 +1,4 @@
-// GibAudio - noise gate with sidechain high-pass, hysteresis, hold and range.
+// gibAudio - noise gate with sidechain high-pass, hysteresis, hold and range.
 #pragma once
 #include "dsp/Biquad.h"
 #include "dsp/Params.h"

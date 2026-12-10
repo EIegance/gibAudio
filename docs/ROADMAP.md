@@ -1,4 +1,4 @@
-# GibAudio roadmap
+# gibAudio roadmap
 
 ## Phase 1: core + standalone (current)
 - [x] Architecture, license (GPL-3.0), build system (CMake + MSVC + Ninja)
@@ -14,7 +14,7 @@
 - [ ] Tray icon, start with Windows, start minimized
 
 ## Phase 2: APO (direct mic hook)
-- [x] `GibAudioApo.dll` (EFX/SFX/MFX) running the same VoiceChain inside audiodg
+- [x] `gibAudioApo.dll` (EFX/SFX/MFX) running the same VoiceChain inside audiodg
 - [x] Cross-process SharedState in a Global section + config file under ProgramData
 - [ ] Elevated configurator: pick endpoints, install/uninstall, restart the audio service
 - [ ] Coexistence with Equalizer APO (don't install on the same endpoint, or chain it)

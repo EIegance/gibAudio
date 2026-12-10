@@ -1,4 +1,4 @@
-// GibAudio - standalone host: WASAPI capture -> VoiceChain -> WASAPI render.
+// gibAudio - standalone host: WASAPI capture -> VoiceChain -> WASAPI render.
 //
 // Capture uses IAudioClient3 low-latency shared mode when the driver supports a
 // smaller period, otherwise the default shared-mode period. Output goes to any

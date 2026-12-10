@@ -1,4 +1,4 @@
-// GibAudio - playback EQ tests: text format, Peace / Equalizer APO import, PlaybackChain, and the
+// gibAudio - playback EQ tests: text format, Peace / Equalizer APO import, PlaybackChain, and the
 // response against Equalizer APO (its filter math transcribed below, plus a measured fixture).
 // Exit code = number of failures.
 #include "dsp/EqImport.h"

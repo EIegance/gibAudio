@@ -192,7 +192,7 @@ struct Builder {
             std::swap(trims[0], trims[1]);
         }
         if (p == Route::Mono && processedSoFar() && !symmetricLR())
-            w("Copy: " + trim(lineForMsg) + " mixes L and R after channel-specific EQ; GibAudio mixes to mono before the EQ, "
+            w("Copy: " + trim(lineForMsg) + " mixes L and R after channel-specific EQ; gibAudio mixes to mono before the EQ, "
               "so the result differs from Equalizer APO.");
         if (p == Route::Swap) route = route == Route::Identity ? Route::Swap : route == Route::Swap ? Route::Identity : Route::Mono;
         else if (p == Route::Mono) route = Route::Mono;
@@ -211,7 +211,7 @@ struct Builder {
                 w(std::to_string(offCount) + " disabled (OFF) filter(s) dropped to fit " + std::to_string(kPbBands) + " bands.");
             }
             if ((int)list.size() > kPbBands) {
-                w(std::to_string(list.size()) + " active filters, but GibAudio has " + std::to_string(kPbBands) + " bands: the last " +
+                w(std::to_string(list.size()) + " active filters, but gibAudio has " + std::to_string(kPbBands) + " bands: the last " +
                   std::to_string(list.size() - kPbBands) + " were dropped.");
                 list.resize(kPbBands);
             }
@@ -375,7 +375,7 @@ void eapoChannel(Builder& bld, const std::string& params) {
             else bad.push_back(wd);
         }
     }
-    for (const auto& b : bad) bld.w("Channel '" + b + "' is not supported (GibAudio has L R C LFE RL RR SL SR); ignored.");
+    for (const auto& b : bad) bld.w("Channel '" + b + "' is not supported (gibAudio has L R C LFE RL RR SL SR); ignored.");
     bld.mask = all ? 0 : mask ? mask : kNoChannels;
     if (!any) bld.mask = kNoChannels;
     bld.any = true;
@@ -431,7 +431,7 @@ void eapoText(Builder& bld, const std::string& text, const std::filesystem::path
         const std::string value = line.substr(pos + 1);
         if (key.empty() || key[0] == '#') continue;
         if (key == "Device") {
-            // Accept "all"; anything else is a device filter GibAudio doesn't have (it EQs the device it is installed on).
+            // Accept "all"; anything else is a device filter gibAudio doesn't have (it EQs the device it is installed on).
             std::string pat = trim(value) + ";";
             bool all = false;
             std::istringstream in(pat);
@@ -474,7 +474,7 @@ void eapoText(Builder& bld, const std::string& text, const std::filesystem::path
         }
         else if (key == "Delay" || key == "Convolution" || key == "VSTPlugin" || key == "LoudnessCorrection" || key == "Stage" || key == "If" ||
                  key == "ElseIf" || key == "Else" || key == "EndIf" || key == "Eval") {
-            bld.w(key + ": is not supported by GibAudio; ignored.");
+            bld.w(key + ": is not supported by gibAudio; ignored.");
             bld.any = true;
         }
         // Anything else is not an Equalizer APO command (EAPO ignores it too), e.g. comments containing ':'.
@@ -492,7 +492,7 @@ bool eapoImport(const std::string& text, EqImportResult& out, std::string* error
         return false;
     }
     if (bld.filterLines > kPbBands)
-        r.warnings.insert(r.warnings.begin(), "The config has " + std::to_string(bld.filterLines) + " filters; GibAudio has " +
+        r.warnings.insert(r.warnings.begin(), "The config has " + std::to_string(bld.filterLines) + " filters; gibAudio has " +
                                                   std::to_string(kPbBands) + " bands.");
     bld.finish(r.params);
     out = std::move(r);
@@ -698,7 +698,7 @@ bool peaceImport(const std::string& text, EqImportResult& out, std::string* erro
         const int mask = speakerMask(tgt, ok);
         const std::string spName = spk.count("speakername" + std::to_string(k)) ? spk.at("speakername" + std::to_string(k)) : tgt;
         if (mask == kNoChannels || !ok) {
-            r.warnings.push_back("Peace speaker '" + spName + "' (" + tgt + ") uses channels GibAudio doesn't have; " +
+            r.warnings.push_back("Peace speaker '" + spName + "' (" + tgt + ") uses channels gibAudio doesn't have; " +
                                  (mask == kNoChannels ? "its EQ was skipped." : "applied to the supported ones only."));
             if (mask == kNoChannels) continue;
         }
@@ -739,7 +739,7 @@ bool peaceImport(const std::string& text, EqImportResult& out, std::string* erro
     if (maxSet > (targets.empty() ? 0 : targets.rbegin()->first))
         r.warnings.push_back("Peace EQ sets beyond the speaker list were ignored.");
     if ((int)bld.bands.size() > kPbBands)
-        r.warnings.insert(r.warnings.begin(), "The configuration has " + std::to_string(bld.bands.size()) + " active filters; GibAudio has " +
+        r.warnings.insert(r.warnings.begin(), "The configuration has " + std::to_string(bld.bands.size()) + " active filters; gibAudio has " +
                                                   std::to_string(kPbBands) + " bands.");
     bld.finish(r.params);
     out = std::move(r);

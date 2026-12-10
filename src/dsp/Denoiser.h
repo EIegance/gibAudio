@@ -1,4 +1,4 @@
-// GibAudio - learned-profile spectral noise reduction.
+// gibAudio - learned-profile spectral noise reduction.
 //
 // 1. Learn: with the room quiet, average the noise power spectrum for a few
 //    seconds and store it as a 1/3-octave-ish profile (kDenoiseBands bands).

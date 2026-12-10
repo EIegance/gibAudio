@@ -14,7 +14,7 @@ namespace gib {
 
 std::atomic<long> g_dllObjects{0};
 
-// Diagnostics for the non-real-time paths only: %ProgramData%\GibAudio\apo.log.
+// Diagnostics for the non-real-time paths only: %ProgramData%\gibAudio\apo.log.
 void apoLog(const wchar_t* fmt, ...) {
     wchar_t msg[512];
     va_list ap;
@@ -195,8 +195,8 @@ STDMETHODIMP GibApo::GetRegistrationProperties(APO_REG_PROPERTIES** pp) {
     std::memset(r, 0, sizeof(*r));
     r->clsid = kGibApoClsid;
     r->Flags = kGibApoFlags;
-    wcscpy_s(r->szFriendlyName, L"GibAudio");
-    wcscpy_s(r->szCopyrightInfo, L"GibAudio contributors, GPL-3.0");
+    wcscpy_s(r->szFriendlyName, L"gibAudio");
+    wcscpy_s(r->szCopyrightInfo, L"gibAudio contributors, GPL-3.0");
     r->u32MajorVersion = 1;
     r->u32MinorVersion = 0;
     r->u32MinInputConnections = 1;

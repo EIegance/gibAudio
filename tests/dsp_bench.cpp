@@ -1,4 +1,4 @@
-// GibAudio - CPU benchmark. Prints the cost of each module/config as a percentage
+// gibAudio - CPU benchmark. Prints the cost of each module/config as a percentage
 // of one CPU core at 48 kHz (real-time mono voice).
 #include "dsp/TestSignal.h"
 #include "dsp/VoiceChain.h"
@@ -52,7 +52,7 @@ static VoiceParams allOff() {
 
 int main() {
     const auto voice = makeSignal(-62.0f);
-    std::printf("GibAudio DSP benchmark: %d s mono @ %.0f Hz, %d-sample blocks\n", kSeconds, kFs, kBlock);
+    std::printf("gibAudio DSP benchmark: %d s mono @ %.0f Hz, %d-sample blocks\n", kSeconds, kFs, kBlock);
     std::printf("%-44s %10s\n", "configuration", "% of 1 core");
     auto row = [&](const char* name, const VoiceParams& p) { std::printf("%-44s %9.3f%%\n", name, runChain(p, voice)); };
 

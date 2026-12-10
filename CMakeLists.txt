@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GibAudio VERSION 0.1.0 LANGUAGES CXX)
+project(gibAudio VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,31 +52,31 @@ target_include_directories(gibdsp PUBLIC src)
 target_link_libraries(gibdsp PUBLIC gib_warnings advapi32 shell32 ole32)
 
 # ---------------------------------------------------------------- APO (loaded by audiodg.exe)
-add_library(GibAudioApo SHARED
+add_library(gibAudioApo SHARED
   src/apo/GibApo.cpp
   src/apo/Dll.cpp
-  src/apo/GibAudioApo.def)
-target_link_libraries(GibAudioApo PRIVATE gibdsp propsys)
+  src/apo/gibAudioApo.def)
+target_link_libraries(gibAudioApo PRIVATE gibdsp propsys)
 
 add_executable(apo_host_test tests/apo_host_test.cpp)
 target_link_libraries(apo_host_test PRIVATE gibdsp ole32 propsys)
-add_dependencies(apo_host_test GibAudioApo)
+add_dependencies(apo_host_test gibAudioApo)
 
 # Elevated configurator: install/uninstall the APO on endpoints.
-add_executable(GibAudioApoSetup src/apo/ApoSetup.cpp src/apo/ApoSetup.manifest)
-target_link_libraries(GibAudioApoSetup PRIVATE gib_warnings advapi32 ole32 shell32 uuid version)
-target_link_options(GibAudioApoSetup PRIVATE /MANIFESTUAC:NO)   # UAC level comes from ApoSetup.manifest (asInvoker)
-add_dependencies(GibAudioApoSetup GibAudioApo)
+add_executable(gibAudioApoSetup src/apo/ApoSetup.cpp src/apo/ApoSetup.manifest)
+target_link_libraries(gibAudioApoSetup PRIVATE gib_warnings advapi32 ole32 shell32 uuid version)
+target_link_options(gibAudioApoSetup PRIVATE /MANIFESTUAC:NO)   # UAC level comes from ApoSetup.manifest (asInvoker)
+add_dependencies(gibAudioApoSetup gibAudioApo)
 
 # Console check of a live APO install: is it loaded, processing, what levels.
 add_executable(apo_monitor tests/apo_monitor.cpp src/host/ApoClient.cpp)
 target_link_libraries(apo_monitor PRIVATE gibdsp)
 
 # ---------------------------------------------------------------- app
-option(GIB_BUILD_APP "Build the GibAudio app (UI + WASAPI host)" ON)
+option(GIB_BUILD_APP "Build the gibAudio app (UI + WASAPI host)" ON)
 if(GIB_BUILD_APP)
 file(GLOB GIB_UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp)
-add_executable(GibAudio WIN32
+add_executable(gibAudio WIN32
   src/host/WasapiEngine.cpp
   src/host/DemoSource.cpp
   src/host/ApoClient.cpp
@@ -84,14 +84,14 @@ add_executable(GibAudio WIN32
   src/host/MicProbe.cpp
   src/ui/res/app.rc
   ${GIB_UI_SOURCES})
-target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs comdlg32 shell32)
+target_link_libraries(gibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs comdlg32 shell32)
 # Version shown in the app, on the exe's Details tab and in the installer's name.
 set(GIB_VERSION_LABEL "${PROJECT_VERSION}-beta.1")
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/gib_version.h @ONLY)
-target_include_directories(GibAudio PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/src/ui/res)
+target_include_directories(gibAudio PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/src/ui/res)
 # Factory presets ship next to the exe.
-add_custom_command(TARGET GibAudio POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/presets $<TARGET_FILE_DIR:GibAudio>/presets)
+add_custom_command(TARGET gibAudio POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/presets $<TARGET_FILE_DIR:gibAudio>/presets)
 endif()
 
 # ---------------------------------------------------------------- tests / bench

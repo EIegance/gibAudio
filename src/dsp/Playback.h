@@ -1,4 +1,4 @@
-// GibAudio - playback (output device) processing: a Peace / Equalizer APO
+// gibAudio - playback (output device) processing: a Peace / Equalizer APO
 // replacement for headphones, earbuds and speakers.
 //
 //   channel ops (swap / mono / balance) -> preamp + per-channel trim

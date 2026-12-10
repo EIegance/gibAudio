@@ -1,4 +1,4 @@
-// Loads GibAudioApo.dll the way the audio engine does (COM class object ->
+// Loads gibAudioApo.dll the way the audio engine does (COM class object ->
 // IAudioProcessingObject -> Initialize -> format negotiation -> LockForProcess ->
 // APOProcess) and checks the audio and the UI link. No installation needed.
 #include "engine/SharedSection.h"
@@ -141,7 +141,7 @@ int main() {
     wchar_t dir[MAX_PATH];
     GetModuleFileNameW(nullptr, dir, MAX_PATH);
     *wcsrchr(dir, L'\\') = 0;
-    const std::wstring dll = std::wstring(dir) + L"\\GibAudioApo.dll";
+    const std::wstring dll = std::wstring(dir) + L"\\gibAudioApo.dll";
     HMODULE mod = LoadLibraryW(dll.c_str());
     if (!mod) {
         std::printf("cannot load %ls\n", dll.c_str());

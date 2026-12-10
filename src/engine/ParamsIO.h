@@ -1,4 +1,4 @@
-// GibAudio - VoiceParams <-> "key = value" text (settings file / presets).
+// gibAudio - VoiceParams <-> "key = value" text (settings file / presets).
 #pragma once
 #include "dsp/Params.h"
 #include <map>

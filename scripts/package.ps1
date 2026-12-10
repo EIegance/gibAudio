@@ -1,4 +1,4 @@
-# Builds Release and the offline installer: dist\GibAudio-<version>-Setup.exe
+# Builds Release and the offline installer: dist\gibAudio-<version>-Setup.exe
 #   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-SkipBuild]
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build\pkg'
 
 if (-not $SkipBuild) {
-    & (Join-Path $PSScriptRoot 'build.ps1') -Config Release -BuildDir $build
+    & (Join-Path $PSScriptRoot 'build.ps1') -Config Release -BuildDir $build -Clean
     if ($LASTEXITCODE) { throw "build failed ($LASTEXITCODE)" }
 }
 
@@ -22,7 +22,7 @@ foreach ($t in 'gibdsp_tests', 'playback_tests', 'apo_host_test') {
     if ($LASTEXITCODE) { throw "$t failed ($LASTEXITCODE)" }
 }
 $selftest = Join-Path $build 'selftest.txt'
-Start-Process -Wait -FilePath (Join-Path $build 'GibAudio.exe') -ArgumentList '--selftest', $selftest
+Start-Process -Wait -FilePath (Join-Path $build 'gibAudio.exe') -ArgumentList '--selftest', $selftest
 if (-not (Select-String -Path $selftest -Pattern 'ALL PASSED' -Quiet)) { throw "app self-test failed: see $selftest" }
 
 # Stage
@@ -30,8 +30,9 @@ $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force (Join-Path $stage 'apo') | Out-Null
-Copy-Item (Join-Path $build 'GibAudio.exe'), (Join-Path $build 'GibAudioApoSetup.exe') $stage
-Copy-Item (Join-Path $build 'GibAudioApo.dll') (Join-Path $stage 'apo')
+# explicit target names: Windows keeps a file's old capitalization when it's overwritten
+foreach ($f in 'gibAudio.exe', 'gibAudioApoSetup.exe') { Copy-Item (Join-Path $build $f) (Join-Path $stage $f) }
+Copy-Item (Join-Path $build 'gibAudioApo.dll') (Join-Path $stage 'apo\gibAudioApo.dll')
 Copy-Item -Recurse (Join-Path $build 'presets') (Join-Path $stage 'presets')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item (Join-Path $root 'README.md') $stage
@@ -40,10 +41,11 @@ Copy-Item (Join-Path $root 'README.md') $stage
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 not found: winget install JRSoftware.InnoSetup' }
-& $iscc /Q "/DAppVersion=$label" "/DNumVersion=$num" "/DStage=$stage" "/O$dist" (Join-Path $root 'installer\GibAudio.iss')
+Get-ChildItem $dist -Filter '*-Setup.exe*' | Remove-Item -Force   # old outputs (and their capitalization)
+& $iscc /Q "/DAppVersion=$label" "/DNumVersion=$num" "/DStage=$stage" "/O$dist" (Join-Path $root 'installer\gibAudio.iss')
 if ($LASTEXITCODE) { throw "ISCC failed ($LASTEXITCODE)" }
 
-$out = Join-Path $dist "GibAudio-$label-Setup.exe"
+$out = Join-Path $dist "gibAudio-$label-Setup.exe"
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash
-"$hash  GibAudio-$label-Setup.exe" | Set-Content -Encoding ascii "$out.sha256"
+"$hash  gibAudio-$label-Setup.exe" | Set-Content -Encoding ascii "$out.sha256"
 Write-Host ("Built {0} ({1:N1} MB)`nSHA256 {2}" -f $out, ((Get-Item $out).Length / 1MB), $hash)

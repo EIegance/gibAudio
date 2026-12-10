@@ -1,5 +1,5 @@
 // apo_monitor [seconds] [--set key=value ...]
-// Lists endpoints with the GibAudio APO, connects to the first capture one and
+// Lists endpoints with the gibAudio APO, connects to the first capture one and
 // prints whether the APO is processing plus live levels (it opens the mic itself
 // with WASAPI shared mode so the APO has something to process).
 #include "engine/ParamsIO.h"
@@ -20,7 +20,7 @@ int wmain(int argc, wchar_t** argv) {
     if (seconds <= 0) seconds = 5;
     const auto eps = findApoEndpoints();
     if (eps.empty()) {
-        std::printf("GibAudio APO is not installed on any endpoint.\n");
+        std::printf("gibAudio APO is not installed on any endpoint.\n");
         return 2;
     }
     for (auto& e : eps) std::printf("%s %ls  %ls  [%ls]\n", e.capture ? "capture" : "render ", e.guid.c_str(), e.name.c_str(), e.slot.c_str());
@@ -51,7 +51,7 @@ int wmain(int argc, wchar_t** argv) {
     ApoLink link;
     for (int i = 0; i < 20 && !link.connect(ep->guid); ++i) Sleep(100);
     if (!link.connected()) {
-        std::printf("APO shared section not found: the APO did not load (check `GibAudioApoSetup status`).\n");
+        std::printf("APO shared section not found: the APO did not load (check `gibAudioApoSetup status`).\n");
         return 1;
     }
     SharedState* s = link.state();

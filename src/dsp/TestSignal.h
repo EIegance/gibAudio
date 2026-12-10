@@ -1,4 +1,4 @@
-// GibAudio - synthetic voice-like test signal (bench, tests, UI demo mode).
+// gibAudio - synthetic voice-like test signal (bench, tests, UI demo mode).
 // Buzzy glottal-ish source through two formant resonators, chopped into
 // "syllables" and "sentences", on top of a constant background hiss.
 #pragma once

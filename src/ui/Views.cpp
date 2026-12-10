@@ -1,4 +1,4 @@
-// GibAudio - module views. Each one fills the area under the module header with
+// gibAudio - module views. Each one fills the area under the module header with
 // titled panels: displays on top, a row of control panels at the bottom.
 #include "dsp/Compressor.h"
 #include "dsp/Equalizer.h"
@@ -1664,7 +1664,7 @@ void outputView(App& a) {
                   "2. In Discord, OBS or your game, choose the matching virtual output as the microphone: \"CABLE Output\" or \"Voicemeeter Out B1\".\n\n"
                   "To just hear yourself, send to your headphones instead.\n\n"
                   "Latency now: DSP %.2f ms, about %.1f ms end to end.\n\n"
-                  "Coming next: the GibAudio APO processes the mic inside Windows itself, so no virtual cable is needed.",
+                  "Coming next: the gibAudio APO processes the mic inside Windows itself, so no virtual cable is needed.",
                   a.shared().tel.latencyMs.load(), a.status.estLatencyMs);
     panelText(hc, text);
 

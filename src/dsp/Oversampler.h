@@ -1,4 +1,4 @@
-// GibAudio - 2x/4x oversampling with polyphase halfband FIR filters.
+// gibAudio - 2x/4x oversampling with polyphase halfband FIR filters.
 // Linear phase, ~80 dB image rejection; latency ~31 samples (2x) at the base rate.
 #pragma once
 #include <vector>

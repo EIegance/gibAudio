@@ -1,4 +1,4 @@
-// GibAudio - undo/redo history of the editable state (parameters + which presets are selected).
+// gibAudio - undo/redo history of the editable state (parameters + which presets are selected).
 //
 // The app decides where one "step" starts and ends (see App::undoFrameBegin/undoFrameEnd:
 // a whole knob drag is one step). This class only stores the steps.

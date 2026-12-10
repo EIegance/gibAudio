@@ -1,4 +1,4 @@
-// GibAudio - entry point: Win32 window + Direct3D 11 + Dear ImGui.
+// gibAudio - entry point: Win32 window + Direct3D 11 + Dear ImGui.
 //
 // Low overhead by design: renders at most 60 fps (30 when unfocused), stops
 // rendering entirely while minimized or hidden, and the audio thread stops
@@ -139,7 +139,7 @@ void trayAdd(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     g_nid.uCallbackMessage = WM_TRAY;
     g_nid.hIcon = g_iconSmall;
-    wcscpy_s(g_nid.szTip, L"GibAudio");
+    wcscpy_s(g_nid.szTip, L"gibAudio");
     g_trayOn = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
     g_nid.uVersion = NOTIFYICON_VERSION_4;
     if (g_trayOn) Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
@@ -170,7 +170,7 @@ void showMainWindow(HWND hwnd) {
 void hideToTray(HWND hwnd) {
     ShowWindow(hwnd, SW_HIDE);
     if (g_app && !g_app->trayHintShown()) {
-        trayBalloon(L"GibAudio is still running",
+        trayBalloon(L"gibAudio is still running",
                     L"It keeps working from here. Click the icon to open it; right-click to quit. You can change this in Settings.");
         g_app->setTrayHintShown();
     }
@@ -178,12 +178,12 @@ void hideToTray(HWND hwnd) {
 
 void trayMenu(HWND hwnd) {
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, kCmdOpen, L"Open GibAudio");
+    AppendMenuW(m, MF_STRING, kCmdOpen, L"Open gibAudio");
     AppendMenuW(m, MF_STRING, kCmdSettings, L"Settings...");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (g_app && g_app->bypassed() ? MF_CHECKED : 0), kCmdBypass, L"Bypass (raw mic)");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, kCmdQuit, L"Quit GibAudio");
+    AppendMenuW(m, MF_STRING, kCmdQuit, L"Quit gibAudio");
     SetMenuDefaultItem(m, kCmdOpen, FALSE);
     POINT pt;
     GetCursorPos(&pt);
@@ -403,7 +403,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\GibAudio.SingleInstance");
     if (!headless && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (autostart) return 0;   // already running: nothing to show at sign-in
-        if (HWND other = FindWindowW(L"GibAudioWindow", nullptr)) {
+        if (HWND other = FindWindowW(L"gibAudioWindow", nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
         }
@@ -419,13 +419,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     g_iconSmall = makeAppIcon(GetSystemMetrics(SM_CXSMICON));
     wc.hIcon = g_iconBig;
     wc.hIconSm = g_iconSmall;
-    wc.lpszClassName = L"GibAudioWindow";
+    wc.lpszClassName = L"gibAudioWindow";
     RegisterClassExW(&wc);
 
     const UINT dpi = GetDpiForSystem();
     g_dpiScale = dpi / 96.0f;
     const int w = (int)((float)winW * g_dpiScale), h = (int)((float)winH * g_dpiScale);
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"GibAudio", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"gibAudio", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
                                 nullptr, nullptr, inst, nullptr);
     g_dpiScale = GetDpiForWindow(hwnd) / 96.0f;
     BOOL dark = TRUE;   // dark title bar
@@ -434,7 +434,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         if (auto f = (DwmSetAttr)GetProcAddress(dwm, "DwmSetWindowAttribute")) f(hwnd, 20 /*USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
 
     if (!createDevice(hwnd)) {
-        MessageBoxW(hwnd, L"Could not create a Direct3D 11 device.", L"GibAudio", MB_ICONERROR);
+        MessageBoxW(hwnd, L"Could not create a Direct3D 11 device.", L"gibAudio", MB_ICONERROR);
         return 1;
     }
 

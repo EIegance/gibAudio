@@ -1,5 +1,5 @@
-// GibAudio - UI side of the playback EQ: which output devices exist, which have the
-// GibAudio APO (or Equalizer APO) installed, and the live link to the APO.
+// gibAudio - UI side of the playback EQ: which output devices exist, which have the
+// gibAudio APO (or Equalizer APO) installed, and the live link to the APO.
 #pragma once
 #include "engine/PlaybackShared.h"
 #include <string>
@@ -11,7 +11,7 @@ struct PlaybackEndpoint {
     std::wstring id;          // full MMDevice id "{0.0.0.00000000}.{guid}"
     std::wstring guid;        // "{guid}" lower-case
     std::string name;         // UTF-8, e.g. "Speakers (USB AUDIO  CODEC)"
-    std::wstring gibSlot;     // "SFX"/"MFX"/... when the GibAudio APO is installed, else empty
+    std::wstring gibSlot;     // "SFX"/"MFX"/... when the gibAudio APO is installed, else empty
     bool eapo = false;        // Equalizer APO is installed on this device
 };
 

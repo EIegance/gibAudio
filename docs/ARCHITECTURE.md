@@ -1,6 +1,6 @@
-# GibAudio architecture
+# gibAudio architecture
 
-GibAudio is a low-latency, low-overhead real-time voice processor for Windows.
+gibAudio is a low-latency, low-overhead real-time voice processor for Windows.
 It sits between your microphone and every app that uses it (Discord, OBS, games),
 and later also on your speaker/headphone output (replacing Equalizer APO + Peace).
 
@@ -67,8 +67,8 @@ The same `VoiceChain` runs in several hosts:
 
 | Host | Status | How apps get the processed mic | Added latency |
 |---|---|---|---|
-| Standalone WASAPI (`GibAudio.exe`) | **now** | Send output to a virtual input (Voicemeeter VAIO / VB-Cable); apps pick that device | capture period + render buffer (~10–20 ms) |
-| APO (`GibAudioApo.dll`) | **now** | Installed on the mic endpoint like Equalizer APO; every app sees the processed mic directly | ~0 (runs inside the audio engine's own buffer) |
+| Standalone WASAPI (`gibAudio.exe`) | **now** | Send output to a virtual input (Voicemeeter VAIO / VB-Cable); apps pick that device | capture period + render buffer (~10–20 ms) |
+| APO (`gibAudioApo.dll`) | **now** | Installed on the mic endpoint like Equalizer APO; every app sees the processed mic directly | ~0 (runs inside the audio engine's own buffer) |
 | Voicemeeter insert | optional | Voicemeeter Remote API audio callback on an input strip | ~0 beyond Voicemeeter's buffer |
 
 ### APO (`src/apo`)
@@ -77,10 +77,10 @@ The same `VoiceChain` runs in several hosts:
   `IAudioProcessingObjectConfiguration` and `IAudioSystemEffects2`. It accepts 32-bit float
   at any rate/channel count (input = output format), processes in place, and writes the
   mono voice to every channel (so the M-Track's "left-only stereo" becomes dual-mono).
-- Installed by `GibAudioApoSetup.exe` (elevated) into the capture endpoint's `FxProperties`.
+- Installed by `gibAudioApoSetup.exe` (elevated) into the capture endpoint's `FxProperties`.
   The default slot is **SFX** (stream effect, one instance per recording app, the
   slot Equalizer APO uses). EFX was not honored by the USB Audio class driver in testing. It backs up the previous values and restarts
-  `Audiosrv`. The DLL is copied to `%ProgramFiles%\GibAudio` because `audiodg.exe` runs as
+  `Audiosrv`. The DLL is copied to `%ProgramFiles%\gibAudio` because `audiodg.exe` runs as
   LocalService and can't read user drives.
 - UI link: the APO creates the named section `Global\GibAudio.<endpoint-guid>`
   (`Local\` when it lacks `SeCreateGlobalPrivilege`, e.g. in tests) that holds the whole
@@ -88,7 +88,7 @@ The same `VoiceChain` runs in several hosts:
   params through the seqlock and reads telemetry. If several instances run (SFX mode),
   one "owner" publishes telemetry and handles noise learning, and another takes over
   if the owner goes quiet for 0.5 s.
-- Persistence: the UI saves `%ProgramData%\GibAudio\endpoints\<guid>.ini`; the APO loads it
+- Persistence: the UI saves `%ProgramData%\gibAudio\endpoints\<guid>.ini`; the APO loads it
   when it creates a fresh section, so the mic is processed from boot without the UI.
 - `audiodg` creates APOs through COM aggregation (an outer unknown), so `GibApo`
   implements a non-delegating IUnknown.

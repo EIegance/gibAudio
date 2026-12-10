@@ -1,4 +1,4 @@
-// GibAudio - parameter structs.
+// gibAudio - parameter structs.
 // Plain-old-data only: these live in shared memory (APO <-> UI) and get copied
 // wholesale under a seqlock, so no pointers, no std:: containers, fixed sizes.
 #pragma once

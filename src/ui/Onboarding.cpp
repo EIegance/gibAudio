@@ -1,6 +1,6 @@
-// GibAudio - first-run setup wizard: what do you want (mic effects, + playback EQ, or
+// gibAudio - first-run setup wizard: what do you want (mic effects, + playback EQ, or
 // just try it), which mic (live level bars), which output, then ONE elevated run of
-// GibAudioApoSetup ("setup" command) for everything, then a starting sound and a
+// gibAudioApoSetup ("setup" command) for everything, then a starting sound and a
 // two-second room measurement. Shown until finished or skipped; Settings can rerun it.
 #include "dsp/EqImport.h"
 #include "ui/App.h"
@@ -65,7 +65,7 @@ bool isVirtual(const std::string& name) {
 // Runs the setup tool without elevation (dry run) and returns its exit code and output.
 App::ObDry runSetupCapture(const std::wstring& args) {
     App::ObDry r;
-    const std::wstring exe = exeDir() + L"\\GibAudioApoSetup.exe";
+    const std::wstring exe = exeDir() + L"\\gibAudioApoSetup.exe";
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;
     if (!CreatePipe(&rd, &wr, &sa, 0)) return r;
@@ -79,7 +79,7 @@ App::ObDry runSetupCapture(const std::wstring& args) {
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         CloseHandle(rd);
         CloseHandle(wr);
-        r.text = "Could not start GibAudioApoSetup.exe (it should be next to GibAudio.exe).";
+        r.text = "Could not start gibAudioApoSetup.exe (it should be next to gibAudio.exe).";
         return r;
     }
     CloseHandle(wr);
@@ -329,13 +329,13 @@ void App::onboardingModal() {
 
     switch (obStep_) {
     case kObGoal: {
-        title("Welcome to GibAudio", "Let's get your mic sounding great. This takes about a minute. What do you want GibAudio to do?");
+        title("Welcome to gibAudio", "Let's get your mic sounding great. This takes about a minute. What do you want gibAudio to do?");
         const float w = innerW, h = 72.0f * s;
         if (card("##g0", obGoal_ == 0, w, h, "Make my mic sound better", "Noise removal, a noise gate, EQ and compression on your microphone, for every app at once: Discord, OBS, games, calls.", "RECOMMENDED")) obGoal_ = 0;
         ImGui::Dummy(ImVec2(0, 4.0f * s));
         if (card("##g1", obGoal_ == 1, w, h, "Mic + an EQ on my headphones or speakers", "Everything above, plus a playback EQ on what you hear (replaces Peace / Equalizer APO; it can copy your current EQ).", nullptr)) obGoal_ = 1;
         ImGui::Dummy(ImVec2(0, 4.0f * s));
-        if (card("##g2", obGoal_ == 2, w, h, "Just try it first", "Nothing is installed. GibAudio processes your mic inside this window only, so you can hear what it does before installing.", nullptr)) obGoal_ = 2;
+        if (card("##g2", obGoal_ == 2, w, h, "Just try it first", "Nothing is installed. gibAudio processes your mic inside this window only, so you can hear what it does before installing.", nullptr)) obGoal_ = 2;
         next = kObLook;
         break;
     }
@@ -449,7 +449,7 @@ void App::onboardingModal() {
             ImGui::PopFont();
             ImGui::PushFont(fontSmall());
             const bool hasApo = !apoGuidFor(d.id).empty();
-            const char* tag = !obProbe_.opened(i) ? "can't open this device" : i == loudest ? "picking up sound" : hasApo ? "GibAudio installed" : "";
+            const char* tag = !obProbe_.opened(i) ? "can't open this device" : i == loudest ? "picking up sound" : hasApo ? "gibAudio installed" : "";
             dl->AddText(ImVec2(a.x + 14.0f * s, a.y + 25.0f * s), i == loudest ? col::open : col::textFaint, tag);
             ImGui::PopFont();
             // level bars, L and R
@@ -472,10 +472,10 @@ void App::onboardingModal() {
         if (obMic_ >= 0 && obMic_ < (int)obMics_.size()) {
             const float l = obProbe_.energy(obMic_, 0), r = obProbe_.energy(obMic_, 1);
             ImGui::Dummy(ImVec2(0, 6.0f * s));
-            if (l > 4.0f * r && l > 0.002f) wrapText(col::textDim, "Your voice is on the LEFT input (input 1) only. GibAudio will use just that side, so you're not half as loud.");
-            else if (r > 4.0f * l && r > 0.002f) wrapText(col::textDim, "Your voice is on the RIGHT input (input 2) only. GibAudio will use just that side.");
-            else if (isVirtual(obMics_[(size_t)obMic_].name)) wrapText(col::warm, "That looks like a virtual device. GibAudio works best on the real mic; pick it unless you know you want this one.");
-            else wrapText(col::textFaint, "Tip: in Discord, OBS and games, keep choosing this same mic. GibAudio processes it inside Windows.");
+            if (l > 4.0f * r && l > 0.002f) wrapText(col::textDim, "Your voice is on the LEFT input (input 1) only. gibAudio will use just that side, so you're not half as loud.");
+            else if (r > 4.0f * l && r > 0.002f) wrapText(col::textDim, "Your voice is on the RIGHT input (input 2) only. gibAudio will use just that side.");
+            else if (isVirtual(obMics_[(size_t)obMic_].name)) wrapText(col::warm, "That looks like a virtual device. gibAudio works best on the real mic; pick it unless you know you want this one.");
+            else wrapText(col::textFaint, "Tip: in Discord, OBS and games, keep choosing this same mic. gibAudio processes it inside Windows.");
         }
         back = kObLook;
         next = obGoal_ == 1 ? kObOutput : obGoal_ == 2 ? kObTune : kObInstall;
@@ -519,11 +519,11 @@ void App::onboardingModal() {
         ImGui::EndChild();
         ImGui::Dummy(ImVec2(0, 6.0f * s));
         if (obOut_ >= 0 && obOut_ < (int)obOuts_.size() && obOuts_[(size_t)obOut_].eapo) {
-            wrapText(col::textDim, "Equalizer APO (Peace) is on this device. Setup moves it aside here (backed up: removing GibAudio brings it back), so your EQ isn't applied twice.");
+            wrapText(col::textDim, "Equalizer APO (Peace) is on this device. Setup moves it aside here (backed up: removing gibAudio brings it back), so your EQ isn't applied twice.");
             const bool haveCfg = GetFileAttributesW(kEapoConfig) != INVALID_FILE_ATTRIBUTES;
             if (haveCfg) {
                 int32_t imp = obImportEq_ ? 1 : 0;
-                if (Toggle("Copy my current Peace / Equalizer APO EQ", &imp, "Reads Equalizer APO's config.txt (and what it includes) and recreates it in GibAudio. Changes nothing there.", 380.0f * s))
+                if (Toggle("Copy my current Peace / Equalizer APO EQ", &imp, "Reads Equalizer APO's config.txt (and what it includes) and recreates it in gibAudio. Changes nothing there.", 380.0f * s))
                     obImportEq_ = imp != 0;
             }
         } else {
@@ -535,7 +535,7 @@ void App::onboardingModal() {
         break;
     }
     case kObInstall: {
-        title("Ready to install", "GibAudio runs inside Windows' audio engine, so installing needs administrator rights once. Here's exactly what happens:");
+        title("Ready to install", "gibAudio runs inside Windows' audio engine, so installing needs administrator rights once. Here's exactly what happens:");
         if (!obDryDone_ && obDry_.valid() && obDry_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             obDryRes_ = obDry_.get();
             obDryDone_ = true;
@@ -554,19 +554,19 @@ void App::onboardingModal() {
                 ImGui::Dummy(ImVec2(0, 3.0f * s));
             };
             const std::string mic = obMic_ >= 0 && obMic_ < (int)obMics_.size() ? obMics_[(size_t)obMic_].name : "your mic";
-            bullet(ac, "Add GibAudio to " + mic + ". Every app that records from it gets the processed voice.");
+            bullet(ac, "Add gibAudio to " + mic + ". Every app that records from it gets the processed voice.");
             if (!obDryRes_.micReplaces.empty())
-                bullet(col::warm, "That mic already has another effect (" + obDryRes_.micReplaces + "). GibAudio takes its place; it's backed up, and removing GibAudio puts it back.");
+                bullet(col::warm, "That mic already has another effect (" + obDryRes_.micReplaces + "). gibAudio takes its place; it's backed up, and removing gibAudio puts it back.");
             if (obGoal_ == 1 && obOut_ >= 0 && obOut_ < (int)obOuts_.size()) {
                 const PlaybackEndpoint& o = obOuts_[(size_t)obOut_];
                 bullet(ac, "Add the playback EQ to " + o.name + ".");
                 if (!obDryRes_.pbReplaces.empty())
                     bullet(col::warm, (o.eapo ? std::string("Equalizer APO") : obDryRes_.pbReplaces) +
-                                          " is moved aside on that device (backed up; removing GibAudio brings it back).");
+                                          " is moved aside on that device (backed up; removing gibAudio brings it back).");
                 if (obImportEq_ && o.eapo && GetFileAttributesW(kEapoConfig) != INVALID_FILE_ATTRIBUTES) bullet(ac, "Copy your current Peace / Equalizer APO EQ.");
             }
             if (obDryRes_.needUnsigned)
-                bullet(col::warm, "Allow unsigned audio effects in Windows. GibAudio is open source but not code-signed yet, and Windows' audio "
+                bullet(col::warm, "Allow unsigned audio effects in Windows. gibAudio is open source but not code-signed yet, and Windows' audio "
                                   "engine only loads unsigned effects with this setting on.");
             bullet(col::textDim, "Windows audio restarts once: about a second of silence.");
             if (obDryRes_.code != 0) {
@@ -616,7 +616,7 @@ void App::onboardingModal() {
     }
     case kObStarting: {
         const bool live = apo_.processing();
-        title(live ? "GibAudio is running" : "Starting...", live ? "Your mic is now processed inside Windows." : "Waiting for Windows' audio engine to load GibAudio.");
+        title(live ? "gibAudio is running" : "Starting...", live ? "Your mic is now processed inside Windows." : "Waiting for Windows' audio engine to load gibAudio.");
         const float t = (float)std::min(1.0, (time_ - obStartedAt_) / 8.0);
         const ImVec2 a = ImGui::GetCursorScreenPos();
         dl->AddRectFilled(a, ImVec2(a.x + innerW, a.y + 6.0f * s), col::well, 3.0f * s);
@@ -624,7 +624,7 @@ void App::onboardingModal() {
         ImGui::Dummy(ImVec2(innerW, 16.0f * s));
         if (live) obEnterStep(kObTune);
         else if (time_ - obStartedAt_ > 12.0) {
-            wrapText(col::warm, "Windows hasn't loaded GibAudio on this mic yet. Usually a sign-out or restart fixes it. You can finish setup anyway; "
+            wrapText(col::warm, "Windows hasn't loaded gibAudio on this mic yet. Usually a sign-out or restart fixes it. You can finish setup anyway; "
                                 "the status bar shows when it's live.");
             next = kObTune;
         } else nextOk = false;
@@ -705,7 +705,7 @@ void App::onboardingModal() {
         const std::string mic = obMic_ >= 0 && obMic_ < (int)obMics_.size() ? obMics_[(size_t)obMic_].name : "your mic";
         title("You're all set", nullptr);
         if (obGoal_ == 2) {
-            wrapText(col::text, ("GibAudio is processing " + mic + " inside this window. Press LISTEN-free: the meters and graphs show what it does. "
+            wrapText(col::text, ("gibAudio is processing " + mic + " inside this window. Press LISTEN-free: the meters and graphs show what it does. "
                                  "To use it in Discord, OBS or games, run setup again from Settings and install it (one click).")
                                     .c_str());
         } else {
@@ -713,7 +713,7 @@ void App::onboardingModal() {
                                  "that same mic: nothing else to set up.")
                                     .c_str());
             ImGui::Dummy(ImVec2(0, 6.0f * s));
-            wrapText(col::textDim, "GibAudio doesn't need to stay open: the effect runs inside Windows. Open it to tweak the sound, "
+            wrapText(col::textDim, "gibAudio doesn't need to stay open: the effect runs inside Windows. Open it to tweak the sound, "
                                    "or press LISTEN (bottom bar) to hear yourself.");
             if (obGoal_ == 1) {
                 ImGui::Dummy(ImVec2(0, 6.0f * s));
@@ -722,7 +722,7 @@ void App::onboardingModal() {
         }
         ImGui::Dummy(ImVec2(0, 12.0f * s));
         int32_t st = startupEnabled() ? 1 : 0;
-        if (Toggle("Start GibAudio with Windows (in the tray)", &st, "Only for quick access: the effect works without the app running.", 380.0f * s)) {
+        if (Toggle("Start gibAudio with Windows (in the tray)", &st, "Only for quick access: the effect works without the app running.", 380.0f * s)) {
             setStartupEnabled(st != 0);
             startHidden_ = 1;
         }
@@ -776,9 +776,9 @@ void App::onboardingModal() {
                 if (obDryRes_.needUnsigned) args += L" --allow-unsigned";
                 wchar_t tmp[MAX_PATH];
                 GetTempPathW(MAX_PATH, tmp);
-                obLog_ = std::wstring(tmp) + L"GibAudioSetup.log";
+                obLog_ = std::wstring(tmp) + L"gibAudioSetup.log";
                 args += L" --log \"" + obLog_ + L"\"";
-                const std::wstring exe = exeDir() + L"\\GibAudioApoSetup.exe";
+                const std::wstring exe = exeDir() + L"\\gibAudioApoSetup.exe";
                 SHELLEXECUTEINFOW sei{};
                 sei.cbSize = sizeof(sei);
                 sei.fMask = SEE_MASK_NOCLOSEPROCESS;

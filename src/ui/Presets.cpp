@@ -137,7 +137,7 @@ void PresetLibrary::init() {
     std::wstring factory, user;
     if (n) factory = (fs::path(std::wstring(exe, n)).parent_path() / L"presets").wstring();
     PWSTR base = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) user = std::wstring(base) + L"\\GibAudio\\presets";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) user = std::wstring(base) + L"\\gibAudio\\presets";
     CoTaskMemFree(base);
     init(factory, user);
 }
@@ -235,7 +235,7 @@ std::string PresetLibrary::serialize(int cat, const VoiceParams& p, const std::s
             if (ch == '\n' || ch == '\r') ch = ' ';
         return trim(s);
     };
-    std::string out = "# GibAudio preset\n";
+    std::string out = "# gibAudio preset\n";
     out += "preset.name = " + oneLine(name) + "\n";
     out += std::string("preset.category = ") + presetCatName(cat) + "\n";
     out += "preset.description = " + oneLine(description) + "\n";

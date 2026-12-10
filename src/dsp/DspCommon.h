@@ -1,4 +1,4 @@
-// GibAudio - small DSP helpers shared by all modules.
+// gibAudio - small DSP helpers shared by all modules.
 #pragma once
 #include <algorithm>
 #include <cmath>

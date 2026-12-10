@@ -1,4 +1,4 @@
-// GibAudio - "Color": multiband saturation (1-6 bands), oversampled.
+// gibAudio - "Color": multiband saturation (1-6 bands), oversampled.
 //
 // Signal flow (all at the oversampled rate):
 //   up -> LR4 crossover tree (+ allpass phase compensation so the unprocessed sum is flat)

@@ -1,4 +1,4 @@
-// GibAudio - biquad filters (RBJ cookbook designs, transposed direct form II, double precision).
+// gibAudio - biquad filters (RBJ cookbook designs, transposed direct form II, double precision).
 #pragma once
 #include <complex>
 

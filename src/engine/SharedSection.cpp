@@ -23,7 +23,7 @@ std::wstring gibDataDir() {
     std::wstring dir = L"C:\\ProgramData";
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &pd))) dir = pd;
     CoTaskMemFree(pd);
-    return dir + L"\\GibAudio";
+    return dir + L"\\gibAudio";
 }
 
 std::wstring endpointGuid(const std::wstring& id) {
@@ -56,7 +56,7 @@ bool loadParamsFile(const std::wstring& path, VoiceParams& p) {
 }
 
 bool saveParamsFile(const std::wstring& path, const VoiceParams& p) {
-    const std::string text = "# GibAudio APO parameters (written by the GibAudio UI)\n" + serializeParams(p);
+    const std::string text = "# gibAudio APO parameters (written by the gibAudio UI)\n" + serializeParams(p);
     const std::wstring tmp = path + L".tmp";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f) return false;

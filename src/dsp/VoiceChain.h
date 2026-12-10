@@ -1,4 +1,4 @@
-// GibAudio - the voice chain: Input -> Denoise -> Gate -> EQ -> Compressor -> Color -> Output.
+// gibAudio - the voice chain: Input -> Denoise -> Gate -> EQ -> Compressor -> Color -> Output.
 //
 // The gate runs first so that (a) it judges the raw mic level and (b) once it has
 // fully closed, everything after it is skipped: background noise between sentences

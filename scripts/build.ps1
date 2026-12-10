@@ -1,4 +1,4 @@
-# Builds GibAudio with the MSVC toolchain from Visual Studio (Build Tools) 2022.
+# Builds gibAudio with the MSVC toolchain from Visual Studio (Build Tools) 2022.
 # Usage:  .\scripts\build.ps1 [-Config Release|Debug] [-Clean]
 param(
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')] [string]$Config = 'Release',

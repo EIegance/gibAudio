@@ -1,4 +1,4 @@
-// GibAudio - custom widgets: knobs, icon buttons, toggles, meters, panels, plot helpers.
+// gibAudio - custom widgets: knobs, icon buttons, toggles, meters, panels, plot helpers.
 #pragma once
 #include <imgui.h>
 #include <imgui_internal.h>

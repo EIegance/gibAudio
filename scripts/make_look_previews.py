@@ -1,6 +1,6 @@
 """Renders a preview of every UI style for the setup wizard's look picker.
 
-    python scripts/make_look_previews.py build/dev/GibAudio.exe
+    python scripts/make_look_previews.py build/dev/gibAudio.exe
 
 Writes src/ui/res/looks/look-<n>.png (embedded in the exe by src/ui/res/app.rc).
 Rerun after changing a style's look. Needs Pillow.
@@ -9,7 +9,7 @@ import os, re, subprocess, sys, tempfile
 from PIL import Image
 
 W = 480   # stored width; the wizard draws them at up to this size
-exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'build/dev/GibAudio.exe')
+exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'build/dev/gibAudio.exe')
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = os.path.join(root, 'src', 'ui', 'res', 'looks')
 os.makedirs(out, exist_ok=True)

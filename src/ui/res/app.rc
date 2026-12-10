@@ -1,4 +1,4 @@
-// GibAudio.exe resources: the icon Explorer, the Start menu and the taskbar show, and
+// gibAudio.exe resources: the icon Explorer, the Start menu and the taskbar show, and
 // the version on the file's Details tab.
 #include <winver.h>
 #include "gib_version.h"
@@ -25,13 +25,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "GibAudio"
-            VALUE "FileDescription", "GibAudio voice processor"
+            VALUE "CompanyName", "gibAudio"
+            VALUE "FileDescription", "gibAudio voice processor"
             VALUE "FileVersion", GIB_VERSION_LABEL
-            VALUE "InternalName", "GibAudio"
+            VALUE "InternalName", "gibAudio"
             VALUE "LegalCopyright", "GPL-3.0"
-            VALUE "OriginalFilename", "GibAudio.exe"
-            VALUE "ProductName", "GibAudio"
+            VALUE "OriginalFilename", "gibAudio.exe"
+            VALUE "ProductName", "gibAudio"
             VALUE "ProductVersion", GIB_VERSION_LABEL
         END
     END

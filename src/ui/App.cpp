@@ -23,7 +23,7 @@ std::wstring settingsPath() {
     PWSTR base = nullptr;
     std::wstring p;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) {
-        p = std::wstring(base) + L"\\GibAudio";
+        p = std::wstring(base) + L"\\gibAudio";
         CreateDirectoryW(p.c_str(), nullptr);
         p += L"\\settings.ini";
     }
@@ -74,7 +74,7 @@ struct ModuleInfo {
 const ModuleInfo kModules[kNumModules] = {
     {"INPUT", "INPUT", "Pick the channel your mic is on and trim its level.",
      "1. Talk and watch the two channel meters: most USB interfaces put the mic on the left channel only.\n"
-     "2. Choose that channel (or click \"Use that\" when GibAudio suggests one).\n"
+     "2. Choose that channel (or click \"Use that\" when gibAudio suggests one).\n"
      "3. Set GAIN so loud speech peaks around -12 dB on the IN meter.\n\n"
      "Invert polarity flips the waveform; leave it off unless you mix this mic with another one."},
     {"DENOISE", "DENOISE", "Learns your room's steady noise, then removes it - also underneath your voice and in the tails of words, which a gate can't do.",
@@ -245,7 +245,7 @@ void App::restartEngine() {
             apoMode_ = true;
             apoGuid_ = g;
             markDirty();
-            notify("This mic already runs GibAudio system-wide (APO), so GibAudio now controls that instead of "
+            notify("This mic already runs gibAudio system-wide (APO), so gibAudio now controls that instead of "
                    "processing it a second time. Use LISTEN to hear yourself.");
         }
     }
@@ -296,7 +296,7 @@ void App::apoTick() {
         status.estLatencyMs = s->tel.latencyMs.load(std::memory_order_relaxed);   // the APO adds only DSP latency
         if (!status.running) status.error = "APO idle: no app is recording from this mic";
     } else {
-        status.error = "Waiting for the GibAudio APO (is it installed on this mic?)";
+        status.error = "Waiting for the gibAudio APO (is it installed on this mic?)";
     }
     if (monitoring()) {
         const EngineStatus m = engine_->status();
@@ -368,7 +368,7 @@ void App::deviceCombo(const char* id, bool capture, float width) {
         bool changed = false;
         if (capture) {
             for (const auto& e : apoEps_) {
-                const std::string label = "System-wide: " + utf8(e.name) + "   [GibAudio APO, all apps hear it]";
+                const std::string label = "System-wide: " + utf8(e.name) + "   [gibAudio APO, all apps hear it]";
                 if (ImGui::Selectable(label.c_str(), apoMode_ && e.guid == apoGuid_)) {
                     apoMode_ = true;
                     apoGuid_ = e.guid;
@@ -390,7 +390,7 @@ void App::deviceCombo(const char* id, bool capture, float width) {
         for (const auto& d : list) {
             std::string label = d.name;
             if (!capture && looksVirtual(d.name)) label += "   [virtual input: apps can use it as a mic]";
-            if (capture && !apoGuidFor(d.id).empty()) label += "   [has the GibAudio APO: opens System-wide]";
+            if (capture && !apoGuidFor(d.id).empty()) label += "   [has the gibAudio APO: opens System-wide]";
             if (ImGui::Selectable(label.c_str(), !apoMode_ && !useDemo_ && d.id == cur)) {
                 cur = d.id;
                 if (capture) useDemo_ = false, apoMode_ = false;
@@ -593,7 +593,7 @@ void App::init(const Options& o) {
         apoMode_ = true;
         apoGuid_ = apoEps_[0].guid;
     }
-    if (apoMode_) {   // remembered APO mic: only if GibAudio is still installed there
+    if (apoMode_) {   // remembered APO mic: only if gibAudio is still installed there
         bool found = false;
         for (auto& e : apoEps_) found |= e.guid == apoGuid_;
         apoMode_ = found;
@@ -669,7 +669,7 @@ void App::save() {
     const std::wstring path = settingsPath();
     if (path.empty()) return;
     std::ofstream f(path, std::ios::trunc);
-    f << "# GibAudio settings\n[devices]\n";
+    f << "# gibAudio settings\n[devices]\n";
     f << "device.input = " << utf8(inId_) << "\n";
     f << "device.output = " << utf8(outId_) << "\n";
     f << "device.demo = " << (useDemo_ ? 1 : 0) << "\n";
@@ -1146,7 +1146,7 @@ void App::topBar(float height) {
     if (opt_.debugOpen == "settings" && frameNo_ == 10) openSettings_ = true;
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     IconButton("##help", Icon::Help,
-               "GibAudio processes your mic through the chain below, left to right:\n"
+               "gibAudio processes your mic through the chain below, left to right:\n"
                "Input > Denoise > Gate > EQ > Compressor > Color > Output.\n\n"
                "Click a module to edit it. Its power button turns it on or off.\n\n"
                "Knobs: drag up/down, or use the mouse wheel. Hold Shift for fine steps.\n"
@@ -1415,7 +1415,7 @@ void App::presetPopup(int cat, float width) {
             ImGui::TextColored(toVec4(col::textDim), "No %s presets found yet.", presetCatTitle(cat));
             ImGui::Dummy(ImVec2(0, 4.0f * s));
             ImGui::TextColored(toVec4(col::textFaint),
-                               "Factory presets live in the \"presets\" folder next to GibAudio.exe. Your own are created with \"Save as...\" below.");
+                               "Factory presets live in the \"presets\" folder next to gibAudio.exe. Your own are created with \"Save as...\" below.");
         } else {
             ImGui::TextColored(toVec4(col::textDim), "Nothing matches \"%s\".", presetFilter_);
         }
@@ -1533,7 +1533,7 @@ void App::modals() {
         ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
         if (!saveError_.empty()) ImGui::TextColored(toVec4(col::closed), "%s", saveError_.c_str());
         else if (exists) ImGui::TextColored(toVec4(col::warm), "You already have a preset with this name: saving replaces it.");
-        else ImGui::TextColored(toVec4(col::textFaint), "Saved to %%APPDATA%%\\GibAudio\\presets\\%s\\", presetCatName(cat));
+        else ImGui::TextColored(toVec4(col::textFaint), "Saved to %%APPDATA%%\\gibAudio\\presets\\%s\\", presetCatName(cat));
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 6.0f * s));
@@ -1590,7 +1590,7 @@ void App::modals() {
 
 namespace {
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"GibAudio";
+constexpr wchar_t kRunValue[] = L"gibAudio";
 
 std::wstring startupCommand() {
     wchar_t exe[MAX_PATH] = {};
@@ -1716,7 +1716,7 @@ void App::settingsModal() {
 
     // ---- look
     heading("LOOK");
-    note("Pick the style you like. It changes only how GibAudio looks; your sound is untouched.");
+    note("Pick the style you like. It changes only how gibAudio looks; your sound is untouched.");
     ImGui::Dummy(ImVec2(0, 2.0f * s));
     const int n = uiStyleCount();
     const float cardW = std::floor((colW - 8.0f * s * 2) / 3.0f), cardH = 76.0f * s;
@@ -1747,22 +1747,22 @@ void App::settingsModal() {
     // ---- window
     heading("WINDOW");
     changed |= option("Close to tray", &closeToTray_,
-                      "The close button hides GibAudio to the notification area (next to the clock) instead of quitting.\n"
-                      "Quit from the tray icon's menu.", "the X button keeps GibAudio running");
+                      "The close button hides gibAudio to the notification area (next to the clock) instead of quitting.\n"
+                      "Quit from the tray icon's menu.", "the X button keeps gibAudio running");
     changed |= option("Minimize to tray", &minimizeToTray_, "Minimizing hides the window from the taskbar; the tray icon brings it back.", nullptr);
-    changed |= option("Always on top", &alwaysOnTop_, "Keep the GibAudio window above other windows.", nullptr);
+    changed |= option("Always on top", &alwaysOnTop_, "Keep the gibAudio window above other windows.", nullptr);
 
     // ---- startup
     heading("STARTUP");
-    if (option("Start with Windows", &startupOn_, "Start GibAudio automatically when you sign in to Windows.", nullptr)) {
+    if (option("Start with Windows", &startupOn_, "Start gibAudio automatically when you sign in to Windows.", nullptr)) {
         if (!setStartupEnabled(startupOn_ != 0)) startupOn_ = startupEnabled() ? 1 : 0;
     }
     ImGui::BeginDisabled(!startupOn_);
     changed |= option("Start hidden in the tray", &startHidden_, "When started with Windows, stay in the tray instead of opening the window.", nullptr);
     ImGui::EndDisabled();
-    note(apoMode_ ? "Your mic is processed by the system-wide APO: that keeps working even when GibAudio is closed. "
-                    "GibAudio only needs to run to change settings or to LISTEN."
-                  : "In this mode the sound is processed inside GibAudio, so it has to be running (the tray is enough) "
+    note(apoMode_ ? "Your mic is processed by the system-wide APO: that keeps working even when gibAudio is closed. "
+                    "gibAudio only needs to run to change settings or to LISTEN."
+                  : "In this mode the sound is processed inside gibAudio, so it has to be running (the tray is enough) "
                     "for your mic to be processed.");
 
     // ---- setup
@@ -1773,7 +1773,7 @@ void App::settingsModal() {
     }
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(toVec4(col::textFaint), "GibAudio " GIB_VERSION_LABEL);
+    ImGui::TextColored(toVec4(col::textFaint), "gibAudio " GIB_VERSION_LABEL);
 
     ImGui::Dummy(ImVec2(0, 10.0f * s));
     const float bw = 120.0f * s;

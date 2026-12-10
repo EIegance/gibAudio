@@ -1,4 +1,4 @@
-// GibAudio - `--selftest <log>`: exercises the parts of the UI that can't be checked
+// gibAudio - `--selftest <log>`: exercises the parts of the UI that can't be checked
 // from a screenshot (undo/redo grouping, resets, preset load/save semantics, typed
 // values) by driving the same code paths the mouse and keyboard would.
 #include "engine/ParamsIO.h"
@@ -263,12 +263,12 @@ bool App::selfTest(const std::wstring& logPath) {
         };
         write(root / "factory" / "chain" / "Test Chain.ini",
               "# comment\n[section]\npreset.name = Test Chain\npreset.category = chain\npreset.description = A chain for the self test.\n"
-              "preset.tags = test, voice\npreset.author = GibAudio\n"
+              "preset.tags = test, voice\npreset.author = gibAudio\n"
               "gate.threshold = -40\ncomp.ratio = 5\ncomp.up.on = 1\ncolor.on = 1\neq.band3.on = 1\n"
               "input.gain = 9\nbypass = 1\ndenoise.learned = 0\ndenoise.floor1 = -10\ndenoise.reduction = 14\n");
         write(root / "factory" / "chain" / "Another Chain.ini", "preset.name = Another Chain\npreset.tags = other\ngate.threshold = -55\n");
         write(root / "factory" / "gate" / "Tight.ini",
-              "preset.name = Tight\npreset.category = gate\npreset.description = Fast gate.\npreset.tags = fast\npreset.author = GibAudio\n"
+              "preset.name = Tight\npreset.category = gate\npreset.description = Fast gate.\npreset.tags = fast\npreset.author = gibAudio\n"
               "gate.hold = 200\ngate.release = 60\neq.output = 3\ncomp.ratio = 12\n");
         write(root / "factory" / "gate" / "not-a-preset.txt", "gate.hold = 1\n");
         presets_.init((root / "factory").wstring(), (root / "user").wstring());

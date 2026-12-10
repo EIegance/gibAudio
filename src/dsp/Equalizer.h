@@ -1,4 +1,4 @@
-// GibAudio - 8-band parametric EQ with smoothed parameters.
+// gibAudio - 8-band parametric EQ with smoothed parameters.
 #pragma once
 #include "dsp/Biquad.h"
 #include "dsp/Params.h"

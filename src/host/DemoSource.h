@@ -1,4 +1,4 @@
-// GibAudio - synthetic "mic" for demo/screenshot mode: voice on the left channel
+// gibAudio - synthetic "mic" for demo/screenshot mode: voice on the left channel
 // only, like an M-Track Solo or most single-input USB interfaces.
 #pragma once
 #include "dsp/TestSignal.h"

@@ -1,4 +1,4 @@
-// GibAudio APO - COM server entry points and self-registration.
+// gibAudio APO - COM server entry points and self-registration.
 #include "apo/GibApo.h"
 
 #include <new>
@@ -90,7 +90,7 @@ extern "C" HRESULT __stdcall DllRegisterServer() {
     setStr(k, L"ThreadingModel", L"Both");
     RegCloseKey(k);
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kClsidKey.c_str(), 0, KEY_WRITE | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) {
-        setStr(k, nullptr, L"GibAudio APO");
+        setStr(k, nullptr, L"gibAudio APO");
         RegCloseKey(k);
     }
 
@@ -98,8 +98,8 @@ extern "C" HRESULT __stdcall DllRegisterServer() {
     if (st != ERROR_SUCCESS) return HRESULT_FROM_WIN32(st);
     wchar_t iid[64];
     StringFromGUID2(__uuidof(IAudioProcessingObject), iid, 64);
-    setStr(k, L"FriendlyName", L"GibAudio");
-    setStr(k, L"Copyright", L"GibAudio contributors, GPL-3.0");
+    setStr(k, L"FriendlyName", L"gibAudio");
+    setStr(k, L"Copyright", L"gibAudio contributors, GPL-3.0");
     setDword(k, L"MajorVersion", 1);
     setDword(k, L"MinorVersion", 0);
     setDword(k, L"Flags", (DWORD)kGibApoFlags);

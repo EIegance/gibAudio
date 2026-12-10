@@ -1,4 +1,4 @@
-"""Writes the GibAudio logo (scanline waveform) to docs/logo/final/.
+"""Writes the gibAudio logo (scanline waveform) to docs/logo/final/.
 
 Mirrors src/ui/Logo.h: keep the numbers in sync. Run:  python scripts/make_logo.py
 Outputs: mark.svg (free-standing), icon.svg (on the app tile), logo.svg / logo-light.svg

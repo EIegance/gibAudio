@@ -1,4 +1,4 @@
-LIBRARY GibAudioApo
+LIBRARY gibAudioApo
 EXPORTS
     DllGetClassObject   PRIVATE
     DllCanUnloadNow     PRIVATE

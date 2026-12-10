@@ -1,5 +1,5 @@
-// GibAudio - preset library: factory presets next to the exe, user presets in
-// %APPDATA%\GibAudio\presets. File format and load semantics: docs/PRESETS.md.
+// gibAudio - preset library: factory presets next to the exe, user presets in
+// %APPDATA%\gibAudio\presets. File format and load semantics: docs/PRESETS.md.
 #pragma once
 #include "dsp/Params.h"
 #include <string>
@@ -31,7 +31,7 @@ bool moduleEquals(const VoiceParams& a, const VoiceParams& b, int module);
 
 class PresetLibrary {
 public:
-    // Uses <exe dir>\presets and %APPDATA%\GibAudio\presets and scans them.
+    // Uses <exe dir>\presets and %APPDATA%\gibAudio\presets and scans them.
     void init();
     // For tests: explicit folders.
     void init(const std::wstring& factoryDir, const std::wstring& userDir);

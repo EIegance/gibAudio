@@ -1,4 +1,4 @@
-# GibAudio preset format
+# gibAudio preset format
 
 Presets are plain-text `key = value` files using exactly the parameter keys that
 `src/engine/ParamsIO.cpp` writes (`serializeParams`). Lines starting with `#` or `;`
@@ -8,8 +8,8 @@ test suite rejects them, so use only real keys.
 ## Location
 
 ```
-presets/<category>/<Preset Name>.ini       factory presets (shipped next to GibAudio.exe)
-%APPDATA%\GibAudio\presets\<category>\     user presets (saved from the UI)
+presets/<category>/<Preset Name>.ini       factory presets (shipped next to gibAudio.exe)
+%APPDATA%\gibAudio\presets\<category>\     user presets (saved from the UI)
 ```
 
 Categories: `chain`, `denoise`, `gate`, `eq`, `comp`, `color`, `output`.
@@ -22,7 +22,7 @@ preset.name = Warm Podcast
 preset.category = chain
 preset.description = One or two sentences: what it's for and what it does. Shown in the UI.
 preset.tags = podcast, deep voice, broadcast
-preset.author = GibAudio
+preset.author = gibAudio
 ```
 
 ## Which parameter keys a preset may contain

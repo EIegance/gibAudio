@@ -1,4 +1,4 @@
-// GibAudio - live levels of several mics at once (setup wizard: "talk, and watch which
+// gibAudio - live levels of several mics at once (setup wizard: "talk, and watch which
 // bar moves"). One shared-mode capture stream per device, polled from the UI thread.
 #pragma once
 #include <string>

@@ -1,4 +1,4 @@
-// GibAudio - application state and top-level UI.
+// gibAudio - application state and top-level UI.
 #pragma once
 #include "host/ApoClient.h"
 #include "host/DemoSource.h"
@@ -54,16 +54,16 @@ public:
     void openSettings() { openSettings_ = true; }
     void openOnboarding() { openOnboarding_ = true; obStep_ = 0; }
 
-    // Setup wizard: result of a GibAudioApoSetup dry run (Onboarding.cpp).
+    // Setup wizard: result of a gibAudioApoSetup dry run (Onboarding.cpp).
     struct ObDry {
         int code = -1;
         std::string text;
         std::string micReplaces, pbReplaces;   // effect already in the slot (needs --*-force)
         bool needUnsigned = false;
-        bool allConfigured = false;            // every chosen device already has GibAudio
+        bool allConfigured = false;            // every chosen device already has gibAudio
     };
 
-    // "Start with Windows" (HKCU Run key). The entry starts GibAudio with --autostart.
+    // "Start with Windows" (HKCU Run key). The entry starts gibAudio with --autostart.
     static bool startupEnabled();
     static bool setStartupEnabled(bool on);
     static void refreshStartupPath();           // entry exists but points at another exe: update it
@@ -224,7 +224,7 @@ private:
     std::future<ObDry> obDry_;
     ObDry obDryRes_;
     bool obDryDone_ = false;
-    void* obProc_ = nullptr;                   // elevated GibAudioApoSetup
+    void* obProc_ = nullptr;                   // elevated gibAudioApoSetup
     std::wstring obLog_;
     std::string obError_;
     double obT0_ = 0.0, obStartedAt_ = 0.0, obQuietT0_ = 0.0;
@@ -248,7 +248,7 @@ private:
     void pbScanPresets();
     void pbSelectDevice(const std::wstring& guid);         // loads that device's EQ; not an undo step
     void pbApply(const PlaybackParams& q, const std::string& presetName, bool user, const char* label);
-    bool pbRunSetup(const std::wstring& args, const char* what);   // GibAudioApoSetup.exe, elevated
+    bool pbRunSetup(const std::wstring& args, const char* what);   // gibAudioApoSetup.exe, elevated
     PbLink pbLink_;
     std::vector<PlaybackEndpoint> pbDevs_;
     std::wstring pbGuid_;                                  // selected output device ("" = none)

@@ -1,4 +1,4 @@
-// GibAudio - system-effect APO (audio processing object) inside audiodg.exe.
+// gibAudio - system-effect APO (audio processing object) inside audiodg.exe.
 //  - On a capture endpoint (mic) it runs the voice chain: every app that records
 //    from the mic hears the processed signal; no virtual cable needed.
 //  - On a render endpoint (headphones, speakers) it runs the playback EQ
@@ -31,7 +31,7 @@ inline constexpr wchar_t kGibApoClsidStr[] = L"{9A7A9FF5-8578-4AB4-9608-59105AE9
 inline constexpr APO_FLAG kGibApoFlags = APO_FLAG(APO_FLAG_DEFAULT | APO_FLAG_INPLACE);
 
 extern std::atomic<long> g_dllObjects;
-// Appends a line to %ProgramData%\GibAudio\apo.log. Never call from APOProcess.
+// Appends a line to %ProgramData%\gibAudio\apo.log. Never call from APOProcess.
 void apoLog(const wchar_t* fmt, ...);
 
 // COM aggregation support: the audio engine creates APOs with an outer unknown.

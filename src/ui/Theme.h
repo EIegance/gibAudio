@@ -1,4 +1,4 @@
-// GibAudio - theme: runtime palette, per-style shape choices, per-module accents, fonts.
+// gibAudio - theme: runtime palette, per-style shape choices, per-module accents, fonts.
 #pragma once
 #include <imgui.h>
 

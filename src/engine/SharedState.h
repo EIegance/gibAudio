@@ -1,4 +1,4 @@
-// GibAudio - state shared between the audio thread and the UI.
+// gibAudio - state shared between the audio thread and the UI.
 //
 // Everything here is trivially relocatable / address-free so the same struct can
 // later live in a cross-process file mapping (APO in audiodg.exe <-> UI process).

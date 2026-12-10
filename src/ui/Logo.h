@@ -1,4 +1,4 @@
-// GibAudio - the logo mark: an abstract waveform drawn as vertical scanlines, crossed
+// gibAudio - the logo mark: an abstract waveform drawn as vertical scanlines, crossed
 // by a faint horizontal scanline. One definition, used by the top bar (Logo.cpp), the
 // window / tray icon (main.cpp) and docs/logo/final (scripts/make_logo.py mirrors it).
 #pragma once

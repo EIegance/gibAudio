@@ -1,4 +1,4 @@
-// GibAudio - preset loudness meter.
+// gibAudio - preset loudness meter.
 //
 // Renders ~20 s of the synthetic talking voice (TestVoice) through a VoiceChain for
 // every preset in presets/comp and presets/chain (or the .ini files / folders given on

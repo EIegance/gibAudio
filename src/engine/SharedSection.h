@@ -1,10 +1,10 @@
-// GibAudio - SharedState in a named shared-memory section, shared between the
+// gibAudio - SharedState in a named shared-memory section, shared between the
 // APO (inside audiodg.exe, LocalService, session 0) and the UI (user session).
 //
 // The APO creates "Global\GibAudio.<endpoint-guid>" (services hold
 // SeCreateGlobalPrivilege) with a DACL that lets interactive users map it; the UI
 // opens it. Without that privilege (tests, a normal user) "Local\" is used.
-// Parameters are persisted as %ProgramData%\GibAudio\endpoints\<guid>.ini: the UI
+// Parameters are persisted as %ProgramData%\gibAudio\endpoints\<guid>.ini: the UI
 // writes it, the APO loads it when it creates a fresh section.
 #pragma once
 #include "engine/SharedState.h"
@@ -12,7 +12,7 @@
 
 namespace gib {
 
-std::wstring gibDataDir();                                  // %ProgramData%\GibAudio
+std::wstring gibDataDir();                                  // %ProgramData%\gibAudio
 // "{xxxxxxxx-...}" from a full MMDevice id ("{0.0.1.00000000}.{guid}") or a bare GUID.
 std::wstring endpointGuid(const std::wstring& deviceIdOrGuid);
 std::wstring endpointParamsPath(const std::wstring& guid);  // ...\endpoints\<guid>.ini

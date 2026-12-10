@@ -1,5 +1,5 @@
-// GibAudio - the PLAYBACK page: a parametric EQ on an output device (headphones,
-// speakers), run by the GibAudio APO inside audiodg.exe. A Peace / Equalizer APO
+// gibAudio - the PLAYBACK page: a parametric EQ on an output device (headphones,
+// speakers), run by the gibAudio APO inside audiodg.exe. A Peace / Equalizer APO
 // replacement: same filter types, imports .peace files and Equalizer APO configs.
 #include "dsp/EqImport.h"
 #include "engine/ParamsIO.h"
@@ -58,7 +58,7 @@ std::wstring exeDir() {
 std::wstring userPresetDir() {
     PWSTR base = nullptr;
     std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) dir = std::wstring(base) + L"\\GibAudio\\presets\\playback";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &base))) dir = std::wstring(base) + L"\\gibAudio\\presets\\playback";
     CoTaskMemFree(base);
     return dir;
 }
@@ -170,14 +170,14 @@ void App::pbApply(const PlaybackParams& q, const std::string& presetName, bool u
 
 bool App::pbRunSetup(const std::wstring& args, const char* what) {
     if (pbSetupProc_) return false;
-    const std::wstring exe = exeDir() + L"\\GibAudioApoSetup.exe";
+    const std::wstring exe = exeDir() + L"\\gibAudioApoSetup.exe";
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        notify("GibAudioApoSetup.exe is missing next to GibAudio.exe.");
+        notify("gibAudioApoSetup.exe is missing next to gibAudio.exe.");
         return false;
     }
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
-    pbSetupLog_ = std::wstring(tmp) + L"GibAudioSetup.log";
+    pbSetupLog_ = std::wstring(tmp) + L"gibAudioSetup.log";
     const std::wstring params = args + L" --log \"" + pbSetupLog_ + L"\"";
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
@@ -199,7 +199,7 @@ void App::pbTick() {
     if (time_ - pbScanT_ > (page == 1 ? 3.0 : 20.0)) {
         pbScanT_ = time_;
         pbDevs_ = listPlaybackEndpoints();
-        if (pbGuid_.empty())   // first run: a device that already has GibAudio, else the first one
+        if (pbGuid_.empty())   // first run: a device that already has gibAudio, else the first one
             for (const auto& d : pbDevs_)
                 if (!d.gibSlot.empty()) {
                     pbSelectDevice(d.guid);
@@ -260,7 +260,7 @@ void playbackPage(App& a, const ImRect& area) {
         if (ComboBegin("##pbdev", preview.c_str(), w)) {
             for (const auto& d : a.pbDevs_) {
                 std::string label = d.name;
-                if (!d.gibSlot.empty()) label += "   [GibAudio]";
+                if (!d.gibSlot.empty()) label += "   [gibAudio]";
                 else if (d.eapo) label += "   [Equalizer APO]";
                 if (ImGui::Selectable(label.c_str(), d.guid == a.pbGuid_)) a.pbSelectDevice(d.guid);
             }
@@ -295,19 +295,19 @@ void playbackPage(App& a, const ImRect& area) {
             y += 4.0f * s;
             ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
             ImGui::BeginDisabled(busy);
-            if (TextButton("Remove from this device", Icon::Minus, "Uninstalls the GibAudio APO from this output and restores what was there before (asks for administrator rights).")) {
-                a.pbRunSetup(L"uninstall \"" + dev->guid + L"\"", "Removing GibAudio");
+            if (TextButton("Remove from this device", Icon::Minus, "Uninstalls the gibAudio APO from this output and restores what was there before (asks for administrator rights).")) {
+                a.pbRunSetup(L"uninstall \"" + dev->guid + L"\"", "Removing gibAudio");
             }
             ImGui::EndDisabled();
         } else {
-            line(col::textDim, "GibAudio isn't installed on this device yet. Until it is, the EQ here is only saved, not heard.");
+            line(col::textDim, "gibAudio isn't installed on this device yet. Until it is, the EQ here is only saved, not heard.");
             if (dev->eapo) line(col::warm, "Equalizer APO (Peace) is installed here. Installing moves it aside on this device (backed up) so the EQ isn't applied twice; Remove puts it back exactly. Tip: press From Equalizer APO first to bring your current Peace EQ over.");
             y += 4.0f * s;
             ImGui::SetCursorScreenPos(ImVec2(r.Min.x, y));
             ImGui::BeginDisabled(busy);
             if (TextButton(busy ? "Working..." : "Install on this device", Icon::Plus,
-                           "Installs the GibAudio APO on this output (asks for administrator rights). Audio on it restarts briefly.", 0.0f, true))
-                a.pbRunSetup(L"install \"" + dev->guid + L"\"" + (dev->eapo ? L" --force" : L""), "Installing GibAudio");
+                           "Installs the gibAudio APO on this output (asks for administrator rights). Audio on it restarts briefly.", 0.0f, true))
+                a.pbRunSetup(L"install \"" + dev->guid + L"\"" + (dev->eapo ? L" --force" : L""), "Installing gibAudio");
             ImGui::EndDisabled();
         }
         ImGui::PopID();

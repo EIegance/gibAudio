@@ -1,4 +1,4 @@
-// GibAudio - FFT spectrum analyzer (runs on the UI thread only, never in audio).
+// gibAudio - FFT spectrum analyzer (runs on the UI thread only, never in audio).
 #pragma once
 #include <complex>
 #include <vector>

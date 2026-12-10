@@ -1,4 +1,4 @@
-// GibAudio - feed-forward compressor + leveler: soft-knee downward compression above
+// gibAudio - feed-forward compressor + leveler: soft-knee downward compression above
 // the threshold, optional upward compression (leveler) between a floor and an upper
 // threshold, smooth branching gain in the log domain.
 #pragma once

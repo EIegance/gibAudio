@@ -1,4 +1,4 @@
-// GibApoSetup: installer / configurator for the GibAudio APO.
+// GibApoSetup: installer / configurator for the gibAudio APO.
 //
 //   list [--all]        endpoints and their FX slots            (no elevation needed)
 //   status              install / registration / service state  (no elevation needed)
@@ -54,12 +54,12 @@ namespace {
 
 constexpr GUID kApoGuid = {0x9a7a9ff5, 0x8578, 0x4ab4, {0x96, 0x08, 0x59, 0x10, 0x5a, 0xe9, 0x5b, 0x23}};
 constexpr wchar_t kApoClsid[] = L"{9A7A9FF5-8578-4AB4-9608-59105AE95B23}";
-constexpr wchar_t kDllName[] = L"GibAudioApo.dll";
+constexpr wchar_t kDllName[] = L"gibAudioApo.dll";
 
 constexpr wchar_t kMMDevAudio[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio";
-constexpr wchar_t kGibKey[] = L"SOFTWARE\\GibAudio";
-constexpr wchar_t kBackupKey[] = L"SOFTWARE\\GibAudio\\Backup";
-constexpr wchar_t kGlobalBackupKey[] = L"SOFTWARE\\GibAudio\\GlobalBackup";
+constexpr wchar_t kGibKey[] = L"SOFTWARE\\gibAudio";
+constexpr wchar_t kBackupKey[] = L"SOFTWARE\\gibAudio\\Backup";
+constexpr wchar_t kGlobalBackupKey[] = L"SOFTWARE\\gibAudio\\GlobalBackup";
 constexpr wchar_t kAudioPolicyKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Audio";
 constexpr wchar_t kDisableProtectedAudioDG[] = L"DisableProtectedAudioDG";
 constexpr wchar_t kClsidKey[] = L"SOFTWARE\\Classes\\CLSID\\";
@@ -72,7 +72,7 @@ constexpr wchar_t kPkeyFriendlyName[] = L"{a45c254e-df1c-4efd-8020-67d146a850e0}
 constexpr wchar_t kPkeyInterfaceName[] = L"{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
 constexpr wchar_t kPkeyFxDisabled[] = L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";  // 1 = enhancements off
 
-// %ProgramData%\GibAudio: SYSTEM/Administrators full, Users + LOCAL SERVICE modify, inherited.
+// %ProgramData%\gibAudio: SYSTEM/Administrators full, Users + LOCAL SERVICE modify, inherited.
 constexpr wchar_t kDataDirSddl[] =
     L"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)(A;OICI;0x1301bf;;;LS)";
 
@@ -404,7 +404,7 @@ std::wstring ValueText(const RegValue& v) {
 
 std::wstring Describe(const std::optional<RegValue>& v) { return v ? ValueText(*v) : L"(absent)"; }
 
-// Does this FX value (REG_SZ CLSID or REG_MULTI_SZ composite list) reference GibAudio?
+// Does this FX value (REG_SZ CLSID or REG_MULTI_SZ composite list) reference gibAudio?
 bool HasGib(const RegValue& v) {
     if (v.type == REG_SZ || v.type == REG_EXPAND_SZ) return IsGibClsid(BytesToString(v.data));
     if (v.type == REG_MULTI_SZ) {
@@ -461,9 +461,9 @@ std::wstring KnownFolder(REFKNOWNFOLDERID id) {
     return s;
 }
 
-std::wstring InstallDir() { return KnownFolder(FOLDERID_ProgramFiles) + L"\\GibAudio"; }
+std::wstring InstallDir() { return KnownFolder(FOLDERID_ProgramFiles) + L"\\gibAudio"; }
 std::wstring InstalledDll() { return InstallDir() + L"\\" + kDllName; }
-std::wstring DataDir() { return KnownFolder(FOLDERID_ProgramData) + L"\\GibAudio"; }
+std::wstring DataDir() { return KnownFolder(FOLDERID_ProgramData) + L"\\gibAudio"; }
 
 std::wstring ExeDir() {
     std::wstring buf(MAX_PATH, L'\0');
@@ -958,7 +958,7 @@ std::vector<FxValue> ReadFxClsids(HKEY fx) {
 }
 
 std::wstring ClsidDescription(const std::wstring& clsid) {
-    if (IsGibClsid(clsid)) return L"GibAudio";
+    if (IsGibClsid(clsid)) return L"gibAudio";
     RegKey k;
     if (OpenRead(HKEY_LOCAL_MACHINE, kApoRegKey + clsid, k) == ERROR_SUCCESS) {
         if (auto n = ReadString(k.get(), L"FriendlyName"); n && !n->empty()) return *n;
@@ -1119,7 +1119,7 @@ struct Options {
 };
 
 void PrintUsage() {
-    Out(L"GibApoSetup - installs and configures the GibAudio APO {}\n"
+    Out(L"GibApoSetup - installs and configures the gibAudio APO {}\n"
         L"\n"
         L"Usage:\n"
         L"  GibApoSetup list [--all]\n"
@@ -1228,17 +1228,17 @@ void PrintEndpointFx(const Endpoint& e, const wchar_t* indent) {
                 if (items.empty()) Out(L"{}{:<14} (empty list)", indent, FxPidLabel(f.pid));
                 for (const auto& c : items)
                     Out(L"{}{:<14} {}  {}{}", indent, FxPidLabel(f.pid), c, ClsidDescription(c),
-                        IsGibClsid(c) ? L"   <== GibAudio" : L"");
+                        IsGibClsid(c) ? L"   <== gibAudio" : L"");
             } else {
                 const std::wstring c = ValueText(f.value);
                 const bool isClsid = ParseGuid(c).has_value();
                 Out(L"{}{:<14} {}  {}{}", indent, FxPidLabel(f.pid), c, isClsid ? ClsidDescription(c) : L"",
-                    IsGibClsid(c) ? L"   <== GibAudio" : L"");
+                    IsGibClsid(c) ? L"   <== gibAudio" : L"");
             }
         }
     }
     if (KeyExists(HKEY_LOCAL_MACHINE, BackupPath(e.guid)))
-        Out(L"{}GibAudio backup: HKLM\\{}", indent, BackupPath(e.guid));
+        Out(L"{}gibAudio backup: HKLM\\{}", indent, BackupPath(e.guid));
 }
 
 int CmdList(const Options& o) {
@@ -1260,7 +1260,7 @@ int CmdList(const Options& o) {
 
 int CmdStatus(const Options& o) {
     bool problems = false;
-    Out(L"GibAudio APO {}", kApoClsid);
+    Out(L"gibAudio APO {}", kApoClsid);
     Out(L"  this process:        {}", IsElevated() ? L"elevated" : L"not elevated (read-only)");
 
     const std::wstring dst = InstalledDll(), src = SourceDll(o);
@@ -1311,7 +1311,7 @@ int CmdStatus(const Options& o) {
     }
 
     Out(L"");
-    Out(L"Endpoints with GibAudio:");
+    Out(L"Endpoints with gibAudio:");
     int count = 0;
     const auto backups = BackedUpEndpoints();
     for (const auto& e : AllEndpoints()) {
@@ -1320,7 +1320,7 @@ int CmdStatus(const Options& o) {
         if (!has && !backup) continue;
         ++count;
         Out(L"  {} {}  {}  [{}]{}", FlowName(e.flow), e.guid, e.Display(), DeviceStateName(e.state),
-            has ? L"" : L"  (backup only: GibAudio no longer in any slot)");
+            has ? L"" : L"  (backup only: gibAudio no longer in any slot)");
         PrintEndpointFx(e, L"      ");
     }
     for (const auto& g : backups) {
@@ -1331,7 +1331,7 @@ int CmdStatus(const Options& o) {
     }
     if (count == 0) Out(L"  (none)");
     if (count > 0 && !di.exists) {
-        Warn(L"endpoints reference GibAudio but {} is missing", dst);
+        Warn(L"endpoints reference gibAudio but {} is missing", dst);
         problems = true;
     }
     if (problems) Out(L"\nstatus: attention needed (see warnings above)");
@@ -1453,7 +1453,7 @@ int CmdInstall(const Options& o) {
     }
     if (!alreadyOurs)
         changes.push_back({L"FxProperties", clsidName, curClsid, SzValue(kApoClsid),
-                           std::format(L"{} slot = GibAudio", slot->label)});
+                           std::format(L"{} slot = gibAudio", slot->label)});
 
     // Replacing Equalizer APO: it also sits in the other slot (SFX + MFX) and would keep
     // applying its config there. Park that entry too (backed up; uninstall restores it).
@@ -1585,7 +1585,7 @@ int CmdInstall(const Options& o) {
 
     // 5. report
     Out(L"");
-    Out(L"Installed GibAudio into the {} slot of {} {}.", slot->label, ep->guid, ep->Display());
+    Out(L"Installed gibAudio into the {} slot of {} {}.", slot->label, ep->guid, ep->Display());
     for (const auto& c : changes) Out(L"  changed {}: {} -> {}", c.name, Describe(c.before), ValueText(c.after));
     for (const auto& c : changes)
         if (c.sub == L"Properties") Out(L"  NOTE: audio enhancements had been disabled on this endpoint; they are now enabled.");
@@ -1596,7 +1596,7 @@ int CmdInstall(const Options& o) {
 
 // ------------------------------------------------------------------ uninstall
 
-// Removes any remaining GibAudio CLSID from an endpoint's FX values (used when there is no
+// Removes any remaining gibAudio CLSID from an endpoint's FX values (used when there is no
 // backup, or the backup does not cover a slot). Returns 0 if there was nothing to remove,
 // 1 on success, -1 on failure.
 int StripGib(const Endpoint& ep, bool noBackup) {
@@ -1625,10 +1625,10 @@ int StripGib(const Endpoint& ep, bool noBackup) {
             Fail(L"cannot update {}: {}", f.name, ErrText(w));
             ok = false;
         } else {
-            Out(L"  removed GibAudio from {} ({})", FxPidLabel(f.pid), f.name);
+            Out(L"  removed gibAudio from {} ({})", FxPidLabel(f.pid), f.name);
         }
     }
-    if (noBackup) Warn(L"no backup for {}: removed GibAudio, other values left as they are", ep.guid);
+    if (noBackup) Warn(L"no backup for {}: removed gibAudio, other values left as they are", ep.guid);
     return ok ? 1 : -1;
 }
 
@@ -1646,7 +1646,7 @@ bool RestoreEndpoint(const std::wstring& guid) {
 
     if (!ep) {
         if (!hasBackup) {
-            Fail(L"no endpoint {} and no GibAudio backup for it", guid);
+            Fail(L"no endpoint {} and no gibAudio backup for it", guid);
             return false;
         }
         Warn(L"endpoint {} no longer exists; dropping its backup", guid);
@@ -1657,7 +1657,7 @@ bool RestoreEndpoint(const std::wstring& guid) {
     Out(L"Restoring {} {}  {}", FlowName(ep->flow), ep->guid, ep->Display());
     if (!hasBackup) {
         const int s = StripGib(*ep, true);
-        if (s == 0) Fail(L"GibAudio is not installed on {} (no backup, no GibAudio CLSID in FxProperties)", guid);
+        if (s == 0) Fail(L"gibAudio is not installed on {} (no backup, no gibAudio CLSID in FxProperties)", guid);
         return s > 0;
     }
 
@@ -1686,7 +1686,7 @@ bool RestoreEndpoint(const std::wstring& guid) {
             const size_t plen = std::wcslen(isClsid ? kFxClsidPrefix : kFxModesPrefix);
             const int pid = (isClsid || isModes) ? static_cast<int>(std::wcstol(n.c_str() + plen, nullptr, 10)) : 0;
             if (isClsid && cur && !HasGib(*cur) && ValueText(*cur) != ValueText(*orig)) {
-                Warn(L"{} now holds {} (not GibAudio); leaving it alone", n, ValueText(*cur));
+                Warn(L"{} now holds {} (not gibAudio); leaving it alone", n, ValueText(*cur));
                 skippedPids.push_back(pid);
                 continue;
             }
@@ -1707,7 +1707,7 @@ bool RestoreEndpoint(const std::wstring& guid) {
         }
     }
 
-    // GibAudio in a slot the backup does not cover (e.g. it was already there): remove it.
+    // gibAudio in a slot the backup does not cover (e.g. it was already there): remove it.
     if (ok && StripGib(*ep, false) < 0) ok = false;
 
     // Remove an FxProperties key we created, if it is empty again.
@@ -1788,7 +1788,7 @@ int CmdUninstall(const Options& o) {
         const std::wstring guid = GuidText(*g);
         const auto ep = FindEndpoint(guid, hint);
         if (!KeyExists(HKEY_LOCAL_MACHINE, BackupPath(guid)) && !(ep && EndpointHasGib(*ep))) {
-            Fail(L"GibAudio is not installed on {} (no backup, no GibAudio CLSID in FxProperties)", guid);
+            Fail(L"gibAudio is not installed on {} (no backup, no gibAudio CLSID in FxProperties)", guid);
             return kFail;
         }
         targets.push_back(guid);
@@ -1800,7 +1800,7 @@ int CmdUninstall(const Options& o) {
     if (o.fullRestart && !svc.Stop(L"AudioEndpointBuilder")) return kFail;
 
     bool ok = true;
-    if (targets.empty()) Out(L"No endpoint has GibAudio or a GibAudio backup.");
+    if (targets.empty()) Out(L"No endpoint has gibAudio or a gibAudio backup.");
     for (const auto& g : targets) ok &= RestoreEndpoint(g);
 
     if (o.all) {
@@ -1816,7 +1816,7 @@ int CmdUninstall(const Options& o) {
             RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kGibKey, KEY_WOW64_64KEY, 0);  // only if empty
             Out(L"Left {} in place (user settings).", DataDir());
         } else {
-            Warn(L"GibAudio is still referenced ({} backup(s) left); keeping the installed DLL", remaining.size());
+            Warn(L"gibAudio is still referenced ({} backup(s) left); keeping the installed DLL", remaining.size());
             ok = false;
         }
     }

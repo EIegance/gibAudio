@@ -36,7 +36,7 @@ bool loadPlaybackFile(const std::wstring& path, PlaybackParams& p) {
 bool savePlaybackFile(const std::wstring& path, const PlaybackParams& p) {
     CreateDirectoryW(gibDataDir().c_str(), nullptr);
     CreateDirectoryW((gibDataDir() + L"\\playback").c_str(), nullptr);
-    const std::string text = "# GibAudio playback EQ (written by the GibAudio UI)\n" + serializePlayback(p);
+    const std::string text = "# gibAudio playback EQ (written by the gibAudio UI)\n" + serializePlayback(p);
     const std::wstring tmp = path + L".tmp";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f) return false;

@@ -1,4 +1,4 @@
-# GibAudio
+# gibAudio
 
 Low-latency, low-overhead real-time voice processing for Windows: noise gate, EQ,
 compressor and multiband saturation ("Color") for your mic in every app, with live
@@ -69,12 +69,12 @@ the audio thread stops producing visualization data when no one is looking.
 
 ## Install
 
-Download **`GibAudio-<version>-Setup.exe`** from
+Download **`gibAudio-<version>-Setup.exe`** from
 [Releases](https://github.com/EIegance/GibAudio/releases) and run it. It's a single
 offline installer (Windows 10/11, 64-bit): pick the install folder and whether to add
-GibAudio to the Start menu, the desktop, and Windows startup.
+gibAudio to the Start menu, the desktop, and Windows startup.
 
-When GibAudio opens for the first time, a short setup wizard walks you through it:
+When gibAudio opens for the first time, a short setup wizard walks you through it:
 
 1. what you want: mic effects (most people), mic + an EQ on your headphones/speakers,
    or just trying it out without installing anything;
@@ -84,7 +84,7 @@ When GibAudio opens for the first time, a short setup wizard walks you through i
 5. a starting sound, plus a few quiet seconds so noise removal and the gate fit your room.
 
 Run it again any time from **Settings > Run setup again**. Uninstalling (Windows
-Settings > Apps) removes GibAudio from every device and puts back whatever it replaced,
+Settings > Apps) removes gibAudio from every device and puts back whatever it replaced,
 Equalizer APO included.
 
 > **Beta notes.** The installer and the audio effect aren't code-signed yet, so Windows
@@ -98,20 +98,20 @@ Equalizer APO included.
 
 The setup wizard does this for you; the command-line tool is for scripting and troubleshooting.
 
-The GibAudio APO runs inside Windows' own audio engine, like Equalizer APO does.
+The gibAudio APO runs inside Windows' own audio engine, like Equalizer APO does.
 Every app that records from your mic (Discord, OBS, games) gets the processed voice
 directly, with no virtual cable and no added latency.
 
 ```powershell
-GibAudioApoSetup.exe list                      # find your mic's endpoint GUID
-GibAudioApoSetup.exe install {endpoint-guid}   # as administrator; restarts the audio service
-GibAudioApoSetup.exe status
-GibAudioApoSetup.exe uninstall {endpoint-guid} # restores the previous effect settings
+gibAudioApoSetup.exe list                      # find your mic's endpoint GUID
+gibAudioApoSetup.exe install {endpoint-guid}   # as administrator; restarts the audio service
+gibAudioApoSetup.exe status
+gibAudioApoSetup.exe uninstall {endpoint-guid} # restores the previous effect settings
 ```
 
-Then open `GibAudio.exe`. It finds the installed APO and controls it live. Settings
-are stored in `%ProgramData%\GibAudio\endpoints\` and apply from boot, even without the UI.
-GibAudio never runs its own chain on a mic that already has the APO (that would process
+Then open `gibAudio.exe`. It finds the installed APO and controls it live. Settings
+are stored in `%ProgramData%\gibAudio\endpoints\` and apply from boot, even without the UI.
+gibAudio never runs its own chain on a mic that already has the APO (that would process
 your voice twice): picking that mic switches to controlling the APO, and **LISTEN** plays
 the processed mic on any output.
 
@@ -121,12 +121,12 @@ the processed mic on any output.
 
 ### Option B: standalone + virtual cable
 
-1. Run `GibAudio.exe`, pick your mic under **INPUT**.
+1. Run `gibAudio.exe`, pick your mic under **INPUT**.
 2. Set **SEND TO** to a virtual input such as *Voicemeeter Input (VAIO)* or *CABLE Input*.
 3. In Discord/OBS/your game, choose the matching virtual output (*Voicemeeter Out B1*,
    *CABLE Output*) as the microphone.
 
-UI settings are saved to `%APPDATA%\GibAudio\settings.ini`.
+UI settings are saved to `%APPDATA%\gibAudio\settings.ini`.
 
 ## Building
 
@@ -137,11 +137,11 @@ from the VS install are used automatically.
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1            # Release
 build\Release\gibdsp_tests.exe                                         # DSP tests
 build\Release\gibdsp_bench.exe                                         # CPU benchmark
-build\Release\GibAudio.exe --demo                                      # synthetic voice, no mic needed
+build\Release\gibAudio.exe --demo                                      # synthetic voice, no mic needed
 ```
 
 Installer: `scripts\package.ps1` builds Release into `build\pkg`, runs every test, and writes
-`dist\GibAudio-<version>-Setup.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+`dist\gibAudio-<version>-Setup.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 (`winget install JRSoftware.InnoSetup`). The version is `GIB_VERSION_LABEL` in `CMakeLists.txt`.
 
 Developer flags: `--module gate|eq|comp|color|input|output`, `--set key=value`,

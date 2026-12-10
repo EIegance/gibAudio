@@ -2,7 +2,7 @@
 <!-- GibApoSetup: asInvoker so `list`/`status` run from a normal shell; mutating commands
      check token elevation themselves (the UI launches them via ShellExecuteEx "runas"). -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <description>GibAudio APO configurator</description>
+  <description>gibAudio APO configurator</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

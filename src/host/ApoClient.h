@@ -1,4 +1,4 @@
-// GibAudio - UI-side link to the system-wide APO running inside audiodg.exe.
+// gibAudio - UI-side link to the system-wide APO running inside audiodg.exe.
 #pragma once
 #include "engine/SharedSection.h"
 #include <cstdint>
@@ -14,7 +14,7 @@ struct ApoEndpoint {
     std::wstring slot;   // "EFX", "SFX", "MFX", "LFX", "GFX"
 };
 
-// Endpoints whose FxProperties reference the GibAudio APO (reads HKLM, no elevation).
+// Endpoints whose FxProperties reference the gibAudio APO (reads HKLM, no elevation).
 std::vector<ApoEndpoint> findApoEndpoints();
 
 class ApoLink {

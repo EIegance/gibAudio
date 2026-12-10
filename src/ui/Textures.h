@@ -1,4 +1,4 @@
-// GibAudio - images embedded in the exe (RCDATA PNGs) as ImGui textures.
+// gibAudio - images embedded in the exe (RCDATA PNGs) as ImGui textures.
 #pragma once
 #include <imgui.h>
 

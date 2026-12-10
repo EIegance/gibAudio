@@ -1,4 +1,4 @@
-// GibAudio - import Peace (.peace) and Equalizer APO (config.txt / peace.txt) EQ settings
+// gibAudio - import Peace (.peace) and Equalizer APO (config.txt / peace.txt) EQ settings
 // into PlaybackParams.
 //
 // Equalizer APO semantics follow its source (filters/BiQuadFilterFactory.cpp, BiQuadFilter.cpp,
