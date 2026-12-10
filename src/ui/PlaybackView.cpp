@@ -948,12 +948,16 @@ void playbackPage(App& a, const ImRect& area) {
         ImGui::PushID("out");
         const ImRect r = Panel(dl, ImRect(ImVec2(main.Min.x + bandW + gap, cy0), main.Max), "OUTPUT");
         float kx = r.Min.x;
+        KnobStyle k;
+        // narrow page (e.g. beside the sidebar rail): slimmer knobs, so the switches stay inside
+        const float fit = (r.GetWidth() - 118.0f * s) / 4.0f - 4.0f * s;
+        if (fit < ks.x) k.width = std::max(48.0f, fit / s);
+        const float kw = KnobSize(k).x;
         auto knobAt = [&](auto&& fn) {
             ImGui::SetCursorScreenPos(ImVec2(kx, r.Min.y));
             fn();
-            kx += ks.x + 4.0f * s;
+            kx += kw + 4.0f * s;
         };
-        KnobStyle k;
         k.tip = "Gain before the EQ. Lower it when bands boost, so loud parts don't clip.";
         knobAt([&] { Knob("##pre", "PREAMP", &pb.preampDb, -30.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
         k.tip = "Left/right balance.";

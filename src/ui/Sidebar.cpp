@@ -147,7 +147,9 @@ void Layouts::sidebar(App& a, float dt) {
     const float railW = std::floor(214.0f * s), meterW = std::floor(112.0f * s), barH = std::floor(40.0f * s);
     const ImRect rail(origin, ImVec2(origin.x + railW, origin.y + full.y));
     const ImRect meters(ImVec2(origin.x + full.x - meterW, origin.y), ImVec2(origin.x + full.x, origin.y + full.y));
-    const ImRect content(ImVec2(rail.Max.x + gap, origin.y), ImVec2(meters.Min.x - gap, origin.y + full.y - barH - gap));
+    // The mic's IN/OUT meters say nothing about playback: that page gets their width.
+    const bool showMeters = a.page == 0;
+    const ImRect content(ImVec2(rail.Max.x + gap, origin.y), ImVec2(showMeters ? meters.Min.x - gap : meters.Max.x, origin.y + full.y - barH - gap));
     const ImRect bar(ImVec2(content.Min.x, content.Max.y + gap), ImVec2(content.Max.x, origin.y + full.y));
     setAccent(col::accent);
 
@@ -368,7 +370,7 @@ void Layouts::sidebar(App& a, float dt) {
         setAccent(col::accent);
         bypassButton(a, ImRect(ImVec2(bar.Max.x - bypassW, bar.Min.y + 2.0f * s), ImVec2(bar.Max.x, bar.Max.y - 2.0f * s)));
     }
-    meterPair(a, meters);
+    if (showMeters) meterPair(a, meters);
 }
 
 } // namespace gib::ui
