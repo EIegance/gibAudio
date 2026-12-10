@@ -48,18 +48,36 @@ The DSP adds **zero latency** except Color's oversampling (~0.65 ms at 2x). The 
 caps itself at 60 fps (30 in the background), draws nothing while minimized, and
 the audio thread stops producing visualization data when no one is looking.
 
-## Using it today (standalone + virtual cable)
+## Using it
+
+### Option A: system-wide on your mic (APO, recommended)
+
+The GibAudio APO runs inside Windows' own audio engine, like Equalizer APO does.
+Every app that records from your mic (Discord, OBS, games) gets the processed voice
+directly, with no virtual cable and no added latency.
+
+```powershell
+GibAudioApoSetup.exe list                      # find your mic's endpoint GUID
+GibAudioApoSetup.exe install {endpoint-guid}   # as administrator; restarts the audio service
+GibAudioApoSetup.exe status
+GibAudioApoSetup.exe uninstall {endpoint-guid} # restores the previous effect settings
+```
+
+Then open `GibAudio.exe`. It finds the installed APO and controls it live. Settings
+are stored in `%ProgramData%\GibAudio\endpoints\` and apply from boot, even without the UI.
+
+- Unsigned APOs need `DisableProtectedAudioDG = 1` (Equalizer APO sets this too).
+- Apps that use exclusive mode or kernel streaming (e.g. Voicemeeter's **KS** driver
+  type) bypass APOs. Pick **WDM** or **MME** for that input in Voicemeeter.
+
+### Option B: standalone + virtual cable
 
 1. Run `GibAudio.exe`, pick your mic under **INPUT**.
 2. Set **SEND TO** to a virtual input such as *Voicemeeter Input (VAIO)* or *CABLE Input*.
 3. In Discord/OBS/your game, choose the matching virtual output (*Voicemeeter Out B1*,
    *CABLE Output*) as the microphone.
 
-**Next up** is the GibAudio APO, which hooks the mic directly inside Windows like
-Equalizer APO: no virtual cable and almost no added latency. See
-[docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-Settings are saved to `%APPDATA%\GibAudio\settings.ini`.
+UI settings are saved to `%APPDATA%\GibAudio\settings.ini`.
 
 ## Building
 

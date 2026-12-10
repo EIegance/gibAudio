@@ -59,6 +59,10 @@ add_executable(apo_host_test tests/apo_host_test.cpp)
 target_link_libraries(apo_host_test PRIVATE gibdsp ole32)
 add_dependencies(apo_host_test GibAudioApo)
 
+# Console check of a live APO install: is it loaded, processing, what levels.
+add_executable(apo_monitor tests/apo_monitor.cpp src/host/ApoClient.cpp)
+target_link_libraries(apo_monitor PRIVATE gibdsp)
+
 # ---------------------------------------------------------------- app
 option(GIB_BUILD_APP "Build the GibAudio app (UI + WASAPI host)" ON)
 if(GIB_BUILD_APP)
@@ -66,6 +70,7 @@ file(GLOB GIB_UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp)
 add_executable(GibAudio WIN32
   src/host/WasapiEngine.cpp
   src/host/DemoSource.cpp
+  src/host/ApoClient.cpp
   ${GIB_UI_SOURCES})
 target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs)
 # Factory presets ship next to the exe.
