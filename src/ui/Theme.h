@@ -150,6 +150,7 @@ const char* uiStyleName(int i);
 const char* uiStyleDescription(int i);   // one short sentence for the settings list
 int uiStyle();
 bool uiStyleIsLight();                    // current style wants a light window title bar
+constexpr int kDefaultUiStyle = 6;        // Vintage Rack
 void setUiStyle(int i);                   // out-of-range -> 0
 bool loadFonts(float dpiScale);   // Segoe UI from the system; falls back to the default font
 

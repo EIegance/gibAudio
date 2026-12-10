@@ -386,6 +386,18 @@ bool App::selfTest(const std::wstring& logPath) {
                   "after saving, the browser shows the new user preset, unedited");
         }
         check(!savePreset(kCatGate, "  ", "", "", &err) && !err.empty(), "an empty name is refused: " + err);
+        {
+            int i = presets_.find(kCatChain, "Self Test Chain", true);
+            check(i >= 0 && presets_.rename(kCatChain, i, "Self Test Renamed", &err), "rename a user preset");
+            i = presets_.find(kCatChain, "Self Test Renamed", true);
+            check(i >= 0 && presets_.find(kCatChain, "Self Test Chain", true) < 0 &&
+                      parseKeyValues(presets_.list(kCatChain)[(size_t)i].text)["preset.name"] == "Self Test Renamed",
+                  "the renamed preset has the new name in its file, the old one is gone");
+            const int f = presets_.find(kCatChain, presets_.list(kCatChain).empty() ? "" : presets_.list(kCatChain)[0].name, false);
+            check(f < 0 || !presets_.rename(kCatChain, f, "x", &err), "factory presets can't be renamed");
+            check(i >= 0 && presets_.remove(kCatChain, i, &err, false) && presets_.find(kCatChain, "Self Test Renamed", true) < 0,
+                  "delete a user preset");
+        }
 
         // the real factory presets, whatever is installed right now
         presets_.init();

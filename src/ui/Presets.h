@@ -54,6 +54,10 @@ public:
     bool save(int cat, const std::string& name, const std::string& description, const std::string& tags, const VoiceParams& p,
               std::string* error = nullptr);
 
+    // User presets only (factory ones are read-only). Both rescan, so indices change.
+    // remove() moves the file to the Recycle Bin.
+    bool remove(int cat, int index, std::string* error = nullptr, bool recycle = true);
+    bool rename(int cat, int index, const std::string& newName, std::string* error = nullptr);
     const std::wstring& userDir() const { return userDir_; }
     const std::wstring& factoryDir() const { return factoryDir_; }
 

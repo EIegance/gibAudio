@@ -6,6 +6,7 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
@@ -567,6 +568,7 @@ void App::init(const Options& o) {
     refreshDevices();
     presets_.init();
     pbScanPresets();
+    setUiStyle(kDefaultUiStyle);
     if (o.persist) load();
     if (opt_.debugOpen.rfind("playback", 0) == 0) page = 1;
     if (opt_.debugOpen == "playback-preset" && !pbPresets_.empty()) {   // screenshots: first playback preset
@@ -626,7 +628,9 @@ void App::load() {
     flag("app.alwaysontop", alwaysOnTop_);
     flag("app.starthidden", startHidden_);
     if (auto it = kv.find("app.trayhint"); it != kv.end()) trayHintShown_ = it->second == "1";
-    if (auto it = kv.find("ui.style"); it != kv.end()) setUiStyle(std::atoi(it->second.c_str()));
+    // ui.style.v 2: saved since Vintage Rack became the default (older files switch to it once)
+    if (auto it = kv.find("ui.style"), v = kv.find("ui.style.v"); it != kv.end() && v != kv.end() && std::atoi(v->second.c_str()) >= 2)
+        setUiStyle(std::atoi(it->second.c_str()));
     if (auto it = kv.find("device.input"); it != kv.end()) inId_ = wide(it->second);
     if (auto it = kv.find("device.output"); it != kv.end()) outId_ = wide(it->second);
     if (auto it = kv.find("device.demo"); it != kv.end()) useDemo_ = it->second == "1";
@@ -668,6 +672,7 @@ void App::save() {
     f << "app.starthidden = " << startHidden_ << "\n";
     f << "app.trayhint = " << (trayHintShown_ ? 1 : 0) << "\n";
     f << "[ui]\nui.style = " << uiStyle() << "\n";
+    f << "ui.style.v = 2\n";
     f << "ui.module = " << module << "\n";
     f << "ui.presets.bytag = " << (groupByTag_ ? 1 : 0) << "\n";
     for (int c = 0; c < kNumPresetCats; ++c) {
@@ -1134,7 +1139,7 @@ void App::topBar(float height) {
                "Input > Denoise > Gate > EQ > Compressor > Color > Output.\n\n"
                "Click a module to edit it. Its power button turns it on or off.\n\n"
                "Knobs: drag up/down, or use the mouse wheel. Hold Shift for fine steps.\n"
-               "Click the value under a knob to type it (1.2k, -3 db, 50%). Enter applies, Esc cancels.\n"
+               "Click the value under a knob to type it (1.2k, -3 db, 50%). Enter or clicking away applies, Esc cancels.\n"
                "Double-click a knob, or right-click > Reset, to restore its default.\n\n"
                "Ctrl+Z undo  ·  Ctrl+Y or Ctrl+Shift+Z redo\n\n"
                "Presets: the top bar loads whole chains; each module has its own presets in its header.",
@@ -1293,6 +1298,7 @@ void App::presetPopup(int cat, float width) {
     }
 
     int hovered = -1, pick = -1;
+    int menuAction = 0, menuIndex = -1;   // right-click menu on a user preset: 1 rename, 2 delete
     const float rowH = ImGui::GetFontSize() + 9.0f * s;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, toVec4(col::well));
     ImGui::BeginChild("##list", ImVec2(0, 12.0f * rowH), ImGuiChildFlags_Borders);
@@ -1319,6 +1325,42 @@ void App::presetPopup(int cat, float width) {
             const ImVec2 rp = ImGui::GetCursorScreenPos();
             if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_NoAutoClosePopups, ImVec2(0, rowH - 4.0f * s))) pick = i;
             if (ImGui::IsItemHovered()) hovered = i;
+            if (pr.user) {
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Right-click to rename or delete");
+                if (ImGui::BeginPopupContextItem("##rowmenu")) {
+                    if (ImGui::IsWindowAppearing()) {
+                        std::snprintf(renameBuf_, sizeof(renameBuf_), "%s", pr.name.c_str());
+                        confirmDelete_ = false;
+                    }
+                    ImGui::PushFont(fontSmallBold());
+                    ImGui::TextColored(toVec4(col::textDim), "RENAME");
+                    ImGui::PopFont();
+                    ImGui::SetNextItemWidth(220.0f * s);
+                    if (ImGui::InputText("##rename", renameBuf_, sizeof(renameBuf_), ImGuiInputTextFlags_EnterReturnsTrue) && renameBuf_[0]) {
+                        menuAction = 1;
+                        menuIndex = i;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::TextColored(toVec4(col::textFaint), "Enter to apply");
+                    ImGui::Separator();
+                    if (!confirmDelete_) {
+                        if (ImGui::Selectable("Delete...", false, ImGuiSelectableFlags_NoAutoClosePopups)) confirmDelete_ = true;
+                    } else {
+                        ImGui::TextColored(toVec4(col::warm), "Move \"%s\" to the Recycle Bin?", pr.name.c_str());
+                        if (ImGui::Selectable("Yes, delete it")) {
+                            menuAction = 2;
+                            menuIndex = i;
+                        }
+                        if (ImGui::Selectable("No, keep it")) confirmDelete_ = false;
+                    }
+                    ImGui::Separator();
+                    if (ImGui::Selectable("Show in folder")) {
+                        const std::wstring args = L"/select,\"" + pr.path + L"\"";
+                        ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+                    }
+                    ImGui::EndPopup();
+                }
+            }
             const float rw = ImGui::GetItemRectSize().x;
             const float ty = std::floor(rp.y + (rowH - 4.0f * s - ImGui::GetFontSize()) * 0.5f);
             float right = rp.x + rw - 6.0f * s;
@@ -1339,6 +1381,21 @@ void App::presetPopup(int cat, float width) {
             dl->PopClipRect();
             ImGui::PopID();
         }
+    }
+    if (menuAction != 0 && menuIndex >= 0 && menuIndex < (int)list.size()) {
+        const std::string oldName = list[(size_t)menuIndex].name;
+        const bool wasSelected = sel_.user[cat] && oldName == sel_.name[cat];
+        std::string err;
+        const bool ok = menuAction == 1 ? presets_.rename(cat, menuIndex, renameBuf_, &err) : presets_.remove(cat, menuIndex, &err);
+        if (!ok) notify(err);
+        else if (menuAction == 1) {
+            notify("Renamed \"" + oldName + "\" to \"" + renameBuf_ + "\".", 5.0);
+            if (wasSelected) sel_.set(cat, renameBuf_, true);
+        } else {
+            notify("Moved \"" + oldName + "\" to the Recycle Bin.", 6.0);
+        }
+        refreshPresetState();
+        hovered = pick = -1;   // indices changed with the rescan
     }
     if (shown == 0) {
         ImGui::Dummy(ImVec2(0, 6.0f * s));

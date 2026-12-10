@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -271,6 +272,83 @@ bool PresetLibrary::save(int cat, const std::string& name, const std::string& de
         f << serialize(cat, p, name, description, tags, "User");
         if (!f) return fail("Could not write the preset file.");
     }
+    rescan();
+    return true;
+}
+
+bool PresetLibrary::remove(int cat, int index, std::string* error, bool recycle) {
+    auto fail = [&](const char* msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (cat < 0 || cat >= kNumPresetCats || index < 0 || index >= (int)lists_[cat].size()) return fail("No such preset.");
+    const Preset& pr = lists_[cat][(size_t)index];
+    if (!pr.user) return fail("Factory presets can't be deleted.");
+    if (!recycle) {   // tests: delete outright
+        std::error_code ec;
+        if (!fs::remove(fs::path(pr.path), ec)) return fail("Could not delete the preset file.");
+        rescan();
+        return true;
+    }
+    std::wstring from = pr.path;
+    from.push_back(L'\0');   // SHFileOperation wants a double-NUL-terminated list
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    if (SHFileOperationW(&op) != 0 || op.fAnyOperationsAborted) return fail("Could not move the preset to the Recycle Bin.");
+    rescan();
+    return true;
+}
+
+bool PresetLibrary::rename(int cat, int index, const std::string& newName, std::string* error) {
+    auto fail = [&](const char* msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (cat < 0 || cat >= kNumPresetCats || index < 0 || index >= (int)lists_[cat].size()) return fail("No such preset.");
+    const Preset pr = lists_[cat][(size_t)index];
+    if (!pr.user) return fail("Factory presets can't be renamed.");
+    auto oneLine = [](std::string t) {
+        for (char& ch : t)
+            if (ch == '\n' || ch == '\r') ch = ' ';
+        return trim(t);
+    };
+    const std::wstring file = fileNameFor(newName);
+    if (file.empty()) return fail("Give the preset a name.");
+    const fs::path to = fs::path(pr.path).parent_path() / (file + L".ini");
+    std::error_code ec;
+    const bool sameFile = fs::equivalent(to, fs::path(pr.path), ec);
+    if (!sameFile && fs::exists(to, ec)) return fail("You already have a preset with that name.");
+    // Rewrite preset.name in the text (add it if missing), keep everything else.
+    std::istringstream in(pr.text);
+    std::string line, out;
+    bool done = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        std::string key = eq == std::string::npos ? std::string() : line.substr(0, eq);
+        while (!key.empty() && std::isspace((unsigned char)key.back())) key.pop_back();
+        while (!key.empty() && std::isspace((unsigned char)key.front())) key.erase(key.begin());
+        if (key == "preset.name" && !done) {
+            line = "preset.name = " + oneLine(newName);
+            done = true;
+        }
+        out += line + "\n";
+    }
+    if (!done) out = "preset.name = " + oneLine(newName) + "\n" + out;
+    const fs::path tmp = to.wstring() + L".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return fail("Could not write the preset file.");
+        f << out;
+        if (!f) return fail("Could not write the preset file.");
+    }
+    if (!MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        fs::remove(tmp, ec);
+        return fail("Could not write the preset file.");
+    }
+    if (!sameFile) fs::remove(fs::path(pr.path), ec);
     rescan();
     return true;
 }

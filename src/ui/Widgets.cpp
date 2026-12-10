@@ -252,14 +252,15 @@ bool Knob(const char* id, const char* label, float* v, float vmin, float vmax, f
                                             ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
         ImGui::PopStyleColor(2);
         ImGui::PopStyleVar();
-        if (enter) {   // Enter commits
+        const bool escaped = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (enter || (ImGui::IsItemDeactivated() && !escaped)) {   // Enter or clicking elsewhere applies
             float nv;
             if (parseValue(g_editBuf, unit, &nv)) {
                 *v = std::clamp(nv, vmin, vmax);
                 changed = true;
             }
             g_editId = 0;
-        } else if (ImGui::IsItemDeactivated()) {   // Esc or clicking elsewhere cancels
+        } else if (ImGui::IsItemDeactivated()) {   // Esc cancels
             g_editId = 0;
         }
     } else {
@@ -268,7 +269,7 @@ bool Knob(const char* id, const char* label, float* v, float vmin, float vmax, f
         valueHovered = ImGui::IsItemHovered();
         if (valueHovered) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
-            Tip("Click to type a value. Enter = apply, Esc = cancel.\nUnits are optional: 1.2k, 1200 hz, -3 db, 50%.");
+            Tip("Click to type a value. Enter or click away = apply, Esc = cancel.\nUnits are optional: 1.2k, 1200 hz, -3 db, 50%.");
         }
     }
 
