@@ -27,7 +27,7 @@ const LayoutInfo kLayouts[kNumLayouts] = {
     {"Mini", "A small always-on-top strip or tile.", true},
     {"Dashboard", "Mic and playback side by side.", false},
     {"Console", "The chain as channel strips.", false},
-    {"Playback v2", "Reorganised playback page.", false},
+    {"Playback v2", "Reorganised playback page (classic mic page).", true},
 };
 
 } // namespace
@@ -46,7 +46,11 @@ bool Layouts::frame(App& a, float dt) {
 }
 
 bool Layouts::middle(App& a, const ImRect& area, float dt) {
-    if (a.page != 0) return false;   // the playback page is the same in these layouts
+    if (a.page != 0) {   // the playback page is the same in these layouts, except in concept 8
+        if (a.layout_ != kLayoutPlayback2) return false;
+        playback2(a, area);
+        return true;
+    }
     switch (a.layout_) {
     case kLayoutPedalboard: pedalboard(a, area, dt); return true;
     default: return false;

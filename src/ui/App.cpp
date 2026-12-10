@@ -636,6 +636,7 @@ void App::init(const Options& o) {
     pbSaved_ = pb;
     if (o.style >= 0) setUiStyle(o.style);
     if (o.layout >= 0) layout_ = Layouts::valid(o.layout);
+    if (o.layout == kLayoutPlayback2) page = 1;   // --layout 8 is about the playback page
     if (!o.overrides.empty()) deserializeParams(o.overrides, p);
     if (o.demo) useDemo_ = true, apoMode_ = false;
     if (o.apo && !apoEps_.empty()) {
