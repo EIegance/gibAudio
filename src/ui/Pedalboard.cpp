@@ -136,6 +136,73 @@ bool footswitch(ImVec2 center, float d, bool enabled) {
     return clicked;
 }
 
+// The one switch or button a full-size pedal carries under its screen. Returns true when a parameter changed.
+bool pedalExtra(App& a, int m, const ImRect& r) {
+    const float s = S();
+    const float w = r.GetWidth();
+    ImGui::SetCursorScreenPos(r.Min);
+    switch (m) {
+    case kModInput: {
+        static const char* const kCh[] = {"L", "R", "L+R"};
+        int mode = a.p.input.channelMode;
+        if (Segmented("ch", &mode, kCh, 3, w)) {
+            a.p.input.channelMode = mode;
+            return true;
+        }
+        Tip("Which device channel carries your mic.");
+        return false;
+    }
+    case kModDenoise:
+        ImGui::BeginDisabled(a.learning());
+        if (TextButton(a.learning() ? "Listening..." : a.p.denoise.learned ? "Learn again" : "Learn noise", Icon::Learn,
+                       "Measures 4 seconds of your room's background noise. Stay quiet while it runs.", w, !a.p.denoise.learned))
+            a.startLearn();
+        ImGui::EndDisabled();
+        return false;
+    case kModGate:
+        return Toggle("SC high-pass", &a.p.gate.sidechainHpEnabled, "The gate ignores rumble and desk thumps below the cutoff when deciding to open.", w);
+    case kModEq: {
+        // band chips: click = on/off
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float cw = std::floor(w / (float)kEqBands);
+        const float h = r.GetHeight();
+        bool ch = false;
+        ImGui::PushFont(fontSmallBold());
+        for (int i = 0; i < kEqBands; ++i) {
+            EqBand& b = a.p.eq.bands[i];
+            ImGui::PushID(i);
+            const ImVec2 p0(r.Min.x + (float)i * cw, r.Min.y);
+            ImGui::SetCursorScreenPos(p0);
+            if (ImGui::InvisibleButton("##band", ImVec2(cw - 2.0f * s, h))) {
+                b.enabled = !b.enabled;
+                a.eqBand = i;
+                ch = true;
+            }
+            const bool hov = ImGui::IsItemHovered();
+            const ImVec2 p1(p0.x + cw - 2.0f * s, p0.y + h);
+            dl->AddRectFilled(p0, p1, b.enabled ? bandColor(i) : spec().light ? IM_COL32(255, 255, 255, hov ? 150 : 90) : IM_COL32(0, 0, 0, hov ? 120 : 80), 3.0f * s);
+            dl->AddRect(p0, p1, b.enabled ? IM_COL32(0, 0, 0, 120) : bandColor(i, hov ? 255 : 150), 3.0f * s);
+            char n[4];
+            std::snprintf(n, sizeof(n), "%d", i + 1);
+            const ImVec2 ts = ImGui::CalcTextSize(n);
+            dl->AddText(ImVec2(std::floor((p0.x + p1.x - ts.x) * 0.5f), std::floor((p0.y + p1.y - ts.y) * 0.5f)), b.enabled ? col::onAccent : col::textDim, n);
+            if (hov && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                ImGui::SetTooltip("Band %d  ·  %s  ·  %s\nClick: on / off. Open the pedal to shape it.", i + 1, toString((EqType)b.type), formatFreq(b.freq).c_str());
+            ImGui::PopID();
+        }
+        ImGui::PopFont();
+        return ch;
+    }
+    case kModComp:
+        return Toggle("Leveler", &a.p.comp.upEnabled, "Lifts quiet speech towards a target level and pushes sounds below the floor down.", w);
+    case kModOutput:
+        return Toggle("Soft clip", &a.p.output.softClip, "Safety net: rounds off anything that would exceed 0 dBFS. Leave it on.", w);
+    default: return false;
+    }
+}
+
+bool hasPedalExtra(int m) { return m == kModInput || m == kModDenoise || m == kModGate || m == kModEq || m == kModComp || m == kModOutput; }
+
 } // namespace
 
 void Layouts::pedalLoad(const std::map<std::string, std::string>& kv) {
@@ -373,7 +440,12 @@ void Layouts::pedalboard(App& a, const ImRect& area, float dt) {
                 if (ch) a.commit();
                 y += KnobSize(ks).y + 6.0f * s;
             }
-            const ImRect scr(ImVec2(topArea.Min.x + 2.0f * s, y), ImVec2(topArea.Max.x - 2.0f * s, topArea.Max.y - 2.0f * s));
+            ImRect scr(ImVec2(topArea.Min.x + 2.0f * s, y), ImVec2(topArea.Max.x - 2.0f * s, topArea.Max.y - 2.0f * s));
+            const float extraH = ImGui::GetFrameHeight();
+            if (hasPedalExtra(m) && scr.GetHeight() >= 110.0f * s + extraH) {   // tall pedals: one switch under the screen
+                if (pedalExtra(a, m, ImRect(ImVec2(scr.Min.x, scr.Max.y - extraH), scr.Max))) a.commit();
+                scr.Max.y -= extraH + 6.0f * s;
+            }
             if (scr.GetHeight() >= 34.0f * s) moduleScreen(a, m, scr, false);
             ImGui::PopClipRect();
         }
