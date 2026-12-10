@@ -1,7 +1,7 @@
 # gibAudio
 
 Low-latency, low-overhead real-time voice processing for Windows: noise gate, EQ,
-compressor and multiband saturation ("Color") for your mic in every app, with live
+compressor and multiband distortion/saturation ("Drive") for your mic in every app, with live
 visualizations so you can set things accurately. It's built to stay out of the way
 while you game.
 
@@ -9,7 +9,7 @@ while you game.
 
 ## Features
 
-- **Denoise → Gate → EQ → Compressor → Color → Output.** The gate runs first, and while it's
+- **Denoise → Gate → EQ → Compressor → Drive → Output.** The gate runs first, and while it's
   closed everything after it sleeps, so background noise between sentences costs
   almost no CPU.
 - **Noise gate**: open/close thresholds (hysteresis), attack/hold/release, range,
@@ -41,10 +41,16 @@ while you game.
 - **Settings** (gear icon): several UI styles to pick from, close/minimize to the tray,
   always on top, and *Start with Windows* (optionally hidden in the tray). The tray
   icon's menu opens the window, toggles Bypass or quits.
-- **Color**: 1–6 band saturation (Warm Tube, Tape, Tube Drive, Soft Clip, Hard
-  Clip, Foldback) with drive/bias/mix per band, phase-compensated Linkwitz-Riley
-  crossovers, Off/2x/4x oversampling and auto gain. The live CPU readout shows what
-  each extra band costs.
+- **Drive**: 1–6 band distortion and saturation with 27 styles in 7 families: tube
+  (glow, warm, drive, sputter), tape (clean, mellow, worn), iron (transformers), amp
+  (edge, crunch, hot, fuzz), clip (soft, knee, hard), shape (exciter, half wave, octave,
+  foldback) and lo-fi (radio, telephone, megaphone, torn speaker, bit crush, rate crush,
+  robot ring modulator). Per band: drive, tone, bias, dynamics (your level moves the
+  drive), a tuned feedback resonance, mix and level; an LFO and an envelope follower can
+  move drive, tone, mix and level of every band. Phase-compensated Linkwitz-Riley
+  crossovers, Off/2x/4x oversampling, auto gain, and everything glides or crossfades when
+  you change it. 42 presets from "Subtle Warmth" to "Megaphone" and "Robot Voice". The
+  CPU cost is shown per band, per option (oversampling, modulation) and in total.
 - **Input stage**: "mono from input 1" for interfaces that show up as stereo with
   the mic on the left only (e.g. M-Audio M-Track Solo), so you no longer need a VST
   for that. It also detects which channel your mic is on.
@@ -52,7 +58,8 @@ while you game.
 | | |
 |---|---|
 | ![EQ](docs/img/eq.png) | ![Compressor](docs/img/comp.png) |
-| ![Color](docs/img/color.png) | ![Denoise](docs/img/denoise.png) |
+| ![Drive](docs/img/color.png) | ![Denoise](docs/img/denoise.png) |
+| ![Drive: the style picker](docs/img/drive-styles.png) | |
 
 Live on a real mic through the APO (gate closed on room noise, everything after it asleep):
 
@@ -66,11 +73,15 @@ Measured with `gibdsp_bench` (mono, 48 kHz, 10 ms blocks, one desktop core):
 |---|---|
 | Full default chain while talking | ~0.17% |
 | Full chain during silence (gate closed, downstream asleep) | ~0.03% |
-| Color, 1 band, 2x oversampling | ~0.13% |
-| Color, 6 bands, 4x oversampling (worst case) | ~1.3% |
+| Drive, 1 band, 2x oversampling | ~0.13% |
+| Drive, 3 bands, 2x oversampling (a typical preset) | ~0.3% |
+| Drive, 6 bands, 4x, simple styles | ~1.5% |
+| Drive, 6 bands, 4x, the heaviest style + feedback + modulation on every band (worst case) | ~2.6% |
+
+Per-style and per-option numbers: `drive_tests --bench`.
 
 The DSP adds **zero latency** except Denoise (~5/11 ms, Fast/Quality, only while it is
-on) and Color's oversampling (~0.65 ms at 2x). The UI
+on) and Drive's oversampling (0.64 ms at 2x, 0.79 ms at 4x; none when it is off). The UI
 caps itself at 60 fps (30 in the background), draws nothing while minimized, and
 the audio thread stops producing visualization data when no one is looking.
 
@@ -143,6 +154,7 @@ from the VS install are used automatically.
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1            # Release
 build\Release\gibdsp_tests.exe                                         # DSP tests
+build\Release\drive_tests.exe                                          # Drive module: every style, presets, CPU per style
 build\Release\gibdsp_bench.exe                                         # CPU benchmark
 build\Release\gibAudio.exe --demo                                      # synthetic voice, no mic needed
 ```
@@ -151,7 +163,7 @@ Installer: `scripts\package.ps1` builds Release into `build\pkg`, runs every tes
 `dist\gibAudio-<version>-Setup.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 (`winget install JRSoftware.InnoSetup`). The version is `GIB_VERSION_LABEL` in `CMakeLists.txt`.
 
-Developer flags: `--module gate|eq|comp|color|input|output`, `--set key=value`,
+Developer flags: `--module gate|eq|comp|drive|input|output`, `--set key=value`,
 `--snapshot out.png` (renders ~2 s of the demo and saves a screenshot), `--live`.
 
 ## License

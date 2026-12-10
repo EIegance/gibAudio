@@ -21,7 +21,10 @@
 
 ## Phase 3: more voice tools
 - [ ] RNNoise denoise module (optional, bypassable, ~10 ms latency)
-- [ ] Color: modulation (envelope follower / LFO → drive, mix)
+- [x] Drive (was "Color"): 27 distortion styles in 7 families, per-band tone / dynamics / feedback,
+      modulation (LFO + envelope follower → drive, tone, mix, level), click-free changes, CPU shown per band
+- [ ] Drive: live display of the LFO / envelope and of each band's modulated drive (needs per-band telemetry)
+- [ ] Drive: more modulation targets (crossovers, feedback pitch), a second LFO, tempo-free "wow" delay styles
 - [ ] De-esser, limiter
 - [ ] Module reordering
 - [ ] Magnitude-matched (Vicanek) EQ designs so high bells don't cramp near Nyquist
