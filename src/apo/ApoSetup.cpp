@@ -1113,6 +1113,8 @@ bool RestoreProtectedAudioDG() {
 
 struct Options {
     std::wstring command, endpoint, slot = L"sfx", dll, log;
+    std::wstring mic, playback;                 // setup: endpoints for the mic chain / playback EQ
+    bool micForce = false, playbackForce = false;
     bool force = false, all = false, allowUnsigned = false, fullRestart = false, dryRun = false, help = false;
 };
 
@@ -1126,6 +1128,8 @@ void PrintUsage() {
         L"                                 [--full-restart] [--dll <path>] [--dry-run]\n"
         L"  GibApoSetup uninstall <endpoint> | --all   [--full-restart]\n"
         L"  GibApoSetup update [--dll <path>] [--full-restart]\n"
+        L"  GibApoSetup setup [--mic <endpoint> [--mic-force]] [--playback <endpoint> [--playback-force]]\n"
+        L"                    [--allow-unsigned] [--dry-run]   (the app's setup wizard: both in one run)\n"
         L"\n"
         L"  <endpoint>        \"{{guid}}\" or a full MMDevice id \"{{0.0.1.00000000}}.{{guid}}\" (see 'list')\n"
         L"  --all             list: include inactive endpoints. uninstall: every endpoint with a\n"
@@ -1168,6 +1172,14 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o) {
             if (!next(o.dll)) return false;
         } else if (a == L"--log") {
             if (!next(o.log)) return false;
+        } else if (a == L"--mic") {
+            if (!next(o.mic)) return false;
+        } else if (a == L"--playback") {
+            if (!next(o.playback)) return false;
+        } else if (a == L"--mic-force") {
+            o.micForce = true;
+        } else if (a == L"--playback-force") {
+            o.playbackForce = true;
         } else if (a.size() > 1 && a[0] == L'-' && a[1] == L'-') {
             Fail(L"unknown option {}", a);
             return false;
@@ -1845,6 +1857,29 @@ int CmdUpdate(const Options& o) {
 
 }  // namespace
 
+// The app's setup wizard: install on the mic and/or a playback device with one elevation.
+int CmdSetup(const Options& o) {
+    if (o.mic.empty() && o.playback.empty()) {
+        Fail(L"setup needs --mic and/or --playback");
+        return kUsage;
+    }
+    if (!o.dryRun && !IsElevated()) return NeedAdmin(L"setup");
+    int rc = kOk;
+    for (const bool mic : {true, false}) {
+        const std::wstring& ep = mic ? o.mic : o.playback;
+        if (ep.empty()) continue;
+        Options one = o;
+        one.command = L"install";
+        one.endpoint = ep;
+        one.force = mic ? o.micForce : o.playbackForce;
+        Out(L"=== {} ===", mic ? L"mic" : L"playback");
+        const int r = CmdInstall(one);
+        Out(L"");
+        if (r != kOk) rc = r;
+    }
+    return rc;
+}
+
 int wmain(int argc, wchar_t** argv) {
     Options o;
     if (!ParseArgs(argc, argv, o)) return kUsage;
@@ -1862,6 +1897,7 @@ int wmain(int argc, wchar_t** argv) {
     else if (o.command == L"install") rc = CmdInstall(o);
     else if (o.command == L"uninstall") rc = CmdUninstall(o);
     else if (o.command == L"update") rc = CmdUpdate(o);
+    else if (o.command == L"setup") rc = CmdSetup(o);
     else {
         Fail(L"unknown command '{}'", o.command);
         PrintUsage();

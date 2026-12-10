@@ -571,6 +571,14 @@ void App::init(const Options& o) {
     setUiStyle(kDefaultUiStyle);
     if (o.persist) load();
     if (opt_.debugOpen.rfind("playback", 0) == 0) page = 1;
+    // First run (or never finished): the setup wizard. --ui-open onboarding[-N] for screenshots.
+    if ((o.persist && !onboarded_ && !o.demo) || opt_.debugOpen.rfind("onboarding", 0) == 0) {
+        openOnboarding_ = true;
+        if (opt_.debugOpen.size() > 11) {
+            obStep_ = std::clamp(std::atoi(opt_.debugOpen.c_str() + 11), 0, 6);
+            obGoal_ = obStep_ == 2 ? 1 : 0;
+        }
+    }
     if (opt_.debugOpen == "playback-preset" && !pbPresets_.empty()) {   // screenshots: first playback preset
         PlaybackParams q = defaultPlaybackParams();
         if (deserializePlayback(pbPresets_[0].text, q)) pb = q, pbPresetName_ = pbPresets_[0].name;
@@ -627,6 +635,7 @@ void App::load() {
     flag("app.minimizetotray", minimizeToTray_);
     flag("app.alwaysontop", alwaysOnTop_);
     flag("app.starthidden", startHidden_);
+    if (auto it = kv.find("app.onboarded"); it != kv.end()) onboarded_ = it->second == "1";
     if (auto it = kv.find("app.trayhint"); it != kv.end()) trayHintShown_ = it->second == "1";
     // ui.style.v 2: saved since Vintage Rack became the default (older files switch to it once)
     if (auto it = kv.find("ui.style"), v = kv.find("ui.style.v"); it != kv.end() && v != kv.end() && std::atoi(v->second.c_str()) >= 2)
@@ -671,6 +680,7 @@ void App::save() {
     f << "app.alwaysontop = " << alwaysOnTop_ << "\n";
     f << "app.starthidden = " << startHidden_ << "\n";
     f << "app.trayhint = " << (trayHintShown_ ? 1 : 0) << "\n";
+    f << "app.onboarded = " << (onboarded_ ? 1 : 0) << "\n";
     f << "[ui]\nui.style = " << uiStyle() << "\n";
     f << "ui.style.v = 2\n";
     f << "ui.module = " << module << "\n";
@@ -1567,6 +1577,7 @@ void App::modals() {
         ImGui::EndPopup();
     }
     settingsModal();
+    onboardingModal();
     setAccent(col::accent);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
@@ -1752,6 +1763,13 @@ void App::settingsModal() {
                     "GibAudio only needs to run to change settings or to LISTEN."
                   : "In this mode the sound is processed inside GibAudio, so it has to be running (the tray is enough) "
                     "for your mic to be processed.");
+
+    // ---- setup
+    heading("SETUP");
+    if (TextButton("Run setup again", Icon::Bolt, "The first-run wizard: pick your mic (and playback device), install, pick a starting sound.")) {
+        ImGui::CloseCurrentPopup();
+        openOnboarding();
+    }
 
     ImGui::Dummy(ImVec2(0, 10.0f * s));
     const float bw = 120.0f * s;

@@ -2,12 +2,14 @@
 #pragma once
 #include "host/ApoClient.h"
 #include "host/DemoSource.h"
+#include "host/MicProbe.h"
 #include "host/PlaybackClient.h"
 #include "host/WasapiEngine.h"
 #include "ui/History.h"
 #include "ui/Presets.h"
 #include "ui/Spectrum.h"
 #include <imgui.h>
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,6 +52,16 @@ public:
     void toggleBypass();                        // one undo step
     void backgroundTick(float dt);              // while the window is hidden: keeps the APO link and saving alive
     void openSettings() { openSettings_ = true; }
+    void openOnboarding() { openOnboarding_ = true; obStep_ = 0; }
+
+    // Setup wizard: result of a GibAudioApoSetup dry run (Onboarding.cpp).
+    struct ObDry {
+        int code = -1;
+        std::string text;
+        std::string micReplaces, pbReplaces;   // effect already in the slot (needs --*-force)
+        bool needUnsigned = false;
+        bool allConfigured = false;            // every chosen device already has GibAudio
+    };
 
     // "Start with Windows" (HKCU Run key). The entry starts GibAudio with --autostart.
     static bool startupEnabled();
@@ -197,6 +209,27 @@ private:
     bool trayHintShown_ = false;
     int32_t startupOn_ = 0;                     // mirror of the Run key while the settings window is open
     void settingsModal();
+
+    // ---- first-run setup wizard (Onboarding.cpp)
+    void onboardingModal();
+    void obEnterStep(int step);
+    void obApplyDevices(bool installed);
+    bool openOnboarding_ = false, onboarded_ = false;
+    int obStep_ = 0, obGoal_ = 0;              // goal: 0 mic, 1 mic + playback EQ, 2 try without installing
+    std::vector<AudioDevice> obMics_;
+    std::vector<PlaybackEndpoint> obOuts_;
+    int obMic_ = -1, obOut_ = -1, obChannel_ = -1;
+    bool obImportEq_ = true;
+    MicProbe obProbe_;
+    std::future<ObDry> obDry_;
+    ObDry obDryRes_;
+    bool obDryDone_ = false;
+    void* obProc_ = nullptr;                   // elevated GibAudioApoSetup
+    std::wstring obLog_;
+    std::string obError_;
+    double obT0_ = 0.0, obStartedAt_ = 0.0, obQuietT0_ = 0.0;
+    int obQuietState_ = 0;                     // room measurement: 0 not yet, 1 measuring, 2 done
+    float obMeasuredThr_ = -50.0f;
     std::wstring apoGuidFor(const std::wstring& captureId) const;   // APO on that mic ("" = default mic)? -> its guid
     std::string notice_;                        // short message shown at the bottom for a few seconds
     double noticeUntil_ = 0.0;

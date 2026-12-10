@@ -81,6 +81,7 @@ add_executable(GibAudio WIN32
   src/host/DemoSource.cpp
   src/host/ApoClient.cpp
   src/host/PlaybackClient.cpp
+  src/host/MicProbe.cpp
   ${GIB_UI_SOURCES})
 target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs comdlg32 shell32)
 # Factory presets ship next to the exe.

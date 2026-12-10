@@ -113,6 +113,18 @@ std::wstring defaultCaptureId() {
     return s;
 }
 
+std::wstring defaultRenderId() {
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return {};
+    ComPtr<IMMDevice> dev;
+    if (FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) return {};
+    LPWSTR id = nullptr;
+    if (FAILED(dev->GetId(&id))) return {};
+    std::wstring s = id;
+    CoTaskMemFree(id);
+    return s;
+}
+
 void WasapiEngine::start(const std::wstring& captureId, const std::wstring& renderId, AudioSource* demo) {
     stop();
     {
