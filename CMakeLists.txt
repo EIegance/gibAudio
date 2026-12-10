@@ -1,0 +1,69 @@
+cmake_minimum_required(VERSION 3.24)
+project(GibAudio VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # static CRT: no redist needed
+
+if(MSVC)
+  add_compile_options(/permissive- /utf-8 /Zc:__cplusplus /MP)
+  add_compile_options($<$<CONFIG:Release,RelWithDebInfo>:/O2>)
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# ---------------------------------------------------------------- dependencies
+include(FetchContent)
+FetchContent_Declare(imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui.git
+  GIT_TAG        v1.91.8
+  GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(imgui)
+
+add_library(imgui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_compile_options(imgui PRIVATE /W0)
+
+# Strict warnings for our own code only.
+add_library(gib_warnings INTERFACE)
+target_compile_options(gib_warnings INTERFACE /W4 /WX)
+
+# ---------------------------------------------------------------- DSP core
+add_library(gibdsp STATIC
+  src/dsp/Biquad.cpp
+  src/dsp/Denoiser.cpp
+  src/dsp/Gate.cpp
+  src/dsp/Equalizer.cpp
+  src/dsp/Compressor.cpp
+  src/dsp/Oversampler.cpp
+  src/dsp/Saturator.cpp
+  src/dsp/VoiceChain.cpp
+  src/engine/ParamsIO.cpp)
+target_include_directories(gibdsp PUBLIC src)
+target_link_libraries(gibdsp PUBLIC gib_warnings)
+
+# ---------------------------------------------------------------- app
+option(GIB_BUILD_APP "Build the GibAudio app (UI + WASAPI host)" ON)
+if(GIB_BUILD_APP)
+file(GLOB GIB_UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp)
+add_executable(GibAudio WIN32
+  src/host/WasapiEngine.cpp
+  src/host/DemoSource.cpp
+  ${GIB_UI_SOURCES})
+target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs)
+# Factory presets ship next to the exe.
+add_custom_command(TARGET GibAudio POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/presets $<TARGET_FILE_DIR:GibAudio>/presets)
+endif()
+
+# ---------------------------------------------------------------- tests / bench
+add_executable(gibdsp_tests tests/dsp_tests.cpp)
+target_link_libraries(gibdsp_tests PRIVATE gibdsp)
+target_compile_definitions(gibdsp_tests PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_executable(gibdsp_bench tests/dsp_bench.cpp)
+target_link_libraries(gibdsp_bench PRIVATE gibdsp)

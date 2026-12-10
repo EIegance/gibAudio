@@ -1,0 +1,7 @@
+/build/
+/out/
+/.vs/
+*.user
+*.aps
+CMakeUserPresets.json
+/snapshots/

@@ -1,0 +1,81 @@
+# GibAudio
+
+Low-latency, low-overhead real-time voice processing for Windows: noise gate, EQ,
+compressor and multiband saturation ("Color") for your mic in every app, with live
+visualizations so you can set things accurately. It's built to stay out of the way
+while you game.
+
+![Noise gate](docs/img/gate.png)
+
+## Features
+
+- **Gate → EQ → Compressor → Color → Output.** The gate runs first, and while it's
+  closed everything after it sleeps, so background noise between sentences costs
+  almost no CPU.
+- **Noise gate**: open/close thresholds (hysteresis), attack/hold/release, range,
+  sidechain high-pass. The scrolling scope shows your mic level, the gate's
+  decisions and its gain envelope, and you drag the threshold lines directly.
+  "Set from noise floor" sets the threshold for you.
+- **8-band EQ**: bell, shelves, low/high cut (12–48 dB/oct), notch, drawn over a
+  live pre/post spectrum with draggable nodes.
+- **Compressor**: soft knee, smooth log-domain detector, auto makeup, parallel mix,
+  transfer curve with a live level dot and a gain-reduction history.
+- **Color**: 1–6 band saturation (Warm Tube, Tape, Tube Drive, Soft Clip, Hard
+  Clip, Foldback) with drive/bias/mix per band, phase-compensated Linkwitz-Riley
+  crossovers, Off/2x/4x oversampling and auto gain. The live CPU readout shows what
+  each extra band costs.
+- **Input stage**: "mono from input 1" for interfaces that show up as stereo with
+  the mic on the left only (e.g. M-Audio M-Track Solo), so you no longer need a VST
+  for that. It also detects which channel your mic is on.
+
+| | |
+|---|---|
+| ![EQ](docs/img/eq.png) | ![Compressor](docs/img/comp.png) |
+| ![Color](docs/img/color.png) | |
+
+## Performance
+
+Measured with `gibdsp_bench` (mono, 48 kHz, 10 ms blocks, one desktop core):
+
+| Configuration | CPU (% of one core) |
+|---|---|
+| Full default chain while talking | ~0.17% |
+| Full chain during silence (gate closed, downstream asleep) | ~0.03% |
+| Color, 1 band, 2x oversampling | ~0.13% |
+| Color, 6 bands, 4x oversampling (worst case) | ~1.3% |
+
+The DSP adds **zero latency** except Color's oversampling (~0.65 ms at 2x). The UI
+caps itself at 60 fps (30 in the background), draws nothing while minimized, and
+the audio thread stops producing visualization data when no one is looking.
+
+## Using it today (standalone + virtual cable)
+
+1. Run `GibAudio.exe`, pick your mic under **INPUT**.
+2. Set **SEND TO** to a virtual input such as *Voicemeeter Input (VAIO)* or *CABLE Input*.
+3. In Discord/OBS/your game, choose the matching virtual output (*Voicemeeter Out B1*,
+   *CABLE Output*) as the microphone.
+
+**Next up** is the GibAudio APO, which hooks the mic directly inside Windows like
+Equalizer APO: no virtual cable and almost no added latency. See
+[docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Settings are saved to `%APPDATA%\GibAudio\settings.ini`.
+
+## Building
+
+Requires Visual Studio 2022 (or Build Tools) with the C++ workload. CMake and Ninja
+from the VS install are used automatically.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1            # Release
+build\Release\gibdsp_tests.exe                                         # DSP tests
+build\Release\gibdsp_bench.exe                                         # CPU benchmark
+build\Release\GibAudio.exe --demo                                      # synthetic voice, no mic needed
+```
+
+Developer flags: `--module gate|eq|comp|color|input|output`, `--set key=value`,
+`--snapshot out.png` (renders ~2 s of the demo and saves a screenshot), `--live`.
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).
