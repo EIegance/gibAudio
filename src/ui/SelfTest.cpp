@@ -201,68 +201,33 @@ bool App::selfTest(const std::wstring& logPath) {
         undo();
         check(same(p, edited), "undo brings the gate settings back");
 
-        p.denoise.learned = 1;
-        for (int b = 0; b < kDenoiseBands; ++b) p.denoise.floorDb[b] = -60.0f - (float)b;
-        p.denoise.reductionDb = 20.0f;
+        p.ai.enabled = 1;
         p.input.channelMode = (int32_t)ChannelMode::MonoRight;
         p.input.gainDb = 4.0f;
         frameSim(false, false, false, [] {});
-        resetModule(kModDenoise);
-        check(p.denoise.reductionDb == def.denoise.reductionDb && p.denoise.learned == 1 && p.denoise.floorDb[3] == -63.0f,
-              "reset Denoise: settings reset, learned noise profile kept");
-        undo();
         const VoiceParams beforeAll = p;
         resetAll();
         VoiceParams expect = def;
         expect.input.channelMode = (int32_t)ChannelMode::MonoRight;
-        expect.denoise.learned = 1;
-        std::memcpy(expect.denoise.floorDb, beforeAll.denoise.floorDb, sizeof(expect.denoise.floorDb));
-        check(same(p, expect), "reset all: everything at defaults, input channel and noise profile kept");
+        check(same(p, expect), "reset all: everything at defaults (AI Denoise off), input channel kept");
         undo();
         check(same(p, beforeAll), "reset all is one undo step");
         redo();
         check(same(p, expect), "and can be redone");
     }
 
-    // ------------------------------------------------------------ noise learning
-    section("noise profile learning");
+    // ------------------------------------------------------------ old settings
+    section("settings from before AI Denoise replaced Denoise");
     {
-        p = def;
-        commit();
-        history_.clear();
-        base_ = prev_ = current();
-        // Play the audio thread's part: publish a result for the pending request.
-        learnPending_ = shared_->learnRequest.load() + 1000;   // an id the running engine will never answer
-        learnT0_ = time_;
-        pollLearn();
-        check(p.denoise.learned == 0, "nothing happens while the capture is still running");
-        {   // the engine changes (APO section recreated after an audio restart): the request moves along
-            SharedState* was = shared_;
-            auto other = std::make_unique<SharedState>();
-            const uint32_t before = other->learnRequest.load();
-            useShared(other.get());
-            check(learning() && other->learnRequest.load() == before + 1 && learnPending_ == before + 1,
-                  "a pending capture is asked again of the new engine after a reconnect");
-            useShared(was);
-            const double t = time_;
-            time_ = learnT0_ + 11.0;
-            pollLearn();
-            check(!learning() && learnFailed_, "a capture nobody answers gives up after 10 s instead of listening forever");
-            time_ = t;
-            learnFailed_ = false;
-            learnPending_ = shared_->learnRequest.load() + 1000;
-            learnT0_ = time_;
-        }
-        for (int b = 0; b < kDenoiseBands; ++b) shared_->tel.learnedFloorDb[b].store(-70.0f + (float)b);
-        shared_->tel.learnDone.store(learnPending_);
-        pollLearn();
-        check(p.denoise.learned == 1 && p.denoise.enabled == 1 && p.denoise.floorDb[4] == -66.0f && learnPending_ == 0,
-              "a finished capture is copied into the parameters and switches Denoise on");
-        undo();
-        check(p.denoise.learned == 0 && p.denoise.floorDb[4] == def.denoise.floorDb[4], "learning is one undo step");
-        redo();
-        clearLearnedProfile();
-        check(p.denoise.learned == 0, "forget profile clears it");
+        VoiceParams t = def;
+        deserializeParams("denoise.on = 1\ndenoise.learned = 1\ndenoise.floor1 = -70\n", t);
+        check(t.ai.enabled == 1, "Denoise on with a learned profile becomes AI Denoise on");
+        t = def;
+        deserializeParams("denoise.on = 1\ndenoise.learned = 0\n", t);
+        check(t.ai.enabled == 0, "Denoise on without a profile did nothing: AI Denoise stays off");
+        t = def;
+        deserializeParams("denoise.on = 1\ndenoise.learned = 1\nai.on = 0\n", t);
+        check(t.ai.enabled == 0, "an explicit ai.on wins");
     }
 
     // ------------------------------------------------------------ presets
@@ -283,7 +248,7 @@ bool App::selfTest(const std::wstring& logPath) {
               "# comment\n[section]\npreset.name = Test Chain\npreset.category = chain\npreset.description = A chain for the self test.\n"
               "preset.tags = test, voice\npreset.author = gibAudio\n"
               "gate.threshold = -40\ncomp.ratio = 5\ncomp.up.on = 1\ncolor.on = 1\neq.band3.on = 1\n"
-              "input.gain = 9\nbypass = 1\ndenoise.learned = 0\ndenoise.floor1 = -10\ndenoise.reduction = 14\n");
+              "input.gain = 9\nbypass = 1\nai.on = 0\ndenoise.on = 1\ndenoise.learned = 1\ndenoise.reduction = 14\n");
         write(root / "factory" / "chain" / "Another Chain.ini", "preset.name = Another Chain\npreset.tags = other\ngate.threshold = -55\n");
         write(root / "factory" / "gate" / "Tight.ini",
               "preset.name = Tight\npreset.category = gate\npreset.description = Fast gate.\npreset.tags = fast\npreset.author = gibAudio\n"
@@ -302,8 +267,7 @@ bool App::selfTest(const std::wstring& logPath) {
         p = def;
         p.input.gainDb = 3.0f;
         p.input.channelMode = (int32_t)ChannelMode::MonoRight;
-        p.denoise.learned = 1;
-        for (int b = 0; b < kDenoiseBands; ++b) p.denoise.floorDb[b] = -60.0f - (float)b;
+        p.ai.enabled = 1;
         p.gate.attackMs = 20.0f;
         p.output.gainDb = -5.0f;
         p.eq.bands[0].freq = 140.0f;
@@ -314,14 +278,12 @@ bool App::selfTest(const std::wstring& logPath) {
         base_ = prev_ = current();
         const VoiceParams beforeChain = p;
         loadPreset(kCatChain, iChain);
-        check(p.gate.thresholdDb == -40.0f && p.comp.ratio == 5.0f && p.comp.upEnabled == 1 && p.sat.enabled == 1 && p.eq.bands[2].enabled == 1 &&
-                  p.denoise.reductionDb == 14.0f,
+        check(p.gate.thresholdDb == -40.0f && p.comp.ratio == 5.0f && p.comp.upEnabled == 1 && p.sat.enabled == 1 && p.eq.bands[2].enabled == 1,
               "chain preset: its keys are applied");
         check(p.gate.attackMs == def.gate.attackMs && p.output.gainDb == def.output.gainDb && p.eq.bands[0].freq == def.eq.bands[0].freq,
               "chain preset: modules are reset to default first (omitted keys = default)");
         check(p.input.gainDb == 3.0f && p.input.channelMode == (int32_t)ChannelMode::MonoRight, "chain preset: input.* is kept (even if the file has input keys)");
-        check(p.denoise.learned == 1 && p.denoise.floorDb[0] == -60.0f && p.denoise.floorDb[9] == -69.0f,
-              "chain preset: the learned noise profile is kept (even if the file has denoise.learned / floorN)");
+        check(p.ai.enabled == 1, "chain preset: AI Denoise is kept (even if the file has ai.* or old denoise.* keys)");
         check(p.bypassAll == 0, "chain preset: bypass is not touched");
         check(std::string(sel_.name[kCatChain]) == "Test Chain" && sel_.name[kCatGate][0] == '\0', "the browser shows the loaded chain; module browsers are cleared");
         check(history_.undoCount() == 1 && std::string(history_.undoLabel()).find("Test Chain") != std::string::npos,
@@ -398,8 +360,8 @@ bool App::selfTest(const std::wstring& logPath) {
             bool clean = i >= 0;
             if (i >= 0)
                 for (const auto& [k, v] : parseKeyValues(presets_.list(kCatChain)[(size_t)i].text))
-                    if (k == "bypass" || k.rfind("input.", 0) == 0 || k == "denoise.learned" || k.rfind("denoise.floor", 0) == 0) clean = false;
-            check(clean, "a chain preset file never contains input.*, bypass, denoise.learned or denoise.floorN");
+                    if (k == "bypass" || k.rfind("input.", 0) == 0 || k.rfind("ai.", 0) == 0) clean = false;
+            check(clean, "a chain preset file never contains input.*, ai.* or bypass");
             check(std::string(sel_.name[kCatChain]) == "Self Test Chain" && sel_.user[kCatChain] == 1 && !presetModified_[kCatChain],
                   "after saving, the browser shows the new user preset, unedited");
         }
@@ -427,17 +389,16 @@ bool App::selfTest(const std::wstring& logPath) {
                 (pr.user ? nu : nf)++;
                 VoiceParams t = def;
                 t.input.gainDb = 2.5f;
-                t.denoise.learned = 1;
-                t.denoise.floorDb[2] = -61.0f;
+                t.ai.enabled = 1;
                 PresetLibrary::apply(c, pr, t);
-                const bool ok = t.input.gainDb == 2.5f && t.denoise.learned == 1 && t.denoise.floorDb[2] == -61.0f && t.bypassAll == 0;
+                const bool ok = t.input.gainDb == 2.5f && t.ai.enabled == 1 && t.bypassAll == 0;
                 if (!ok) {
                     allOk = false;
-                    log << "   BAD   " << presetCatName(c) << "/" << pr.name << " touches input, bypass or the noise profile\n";
+                    log << "   BAD   " << presetCatName(c) << "/" << pr.name << " touches input, bypass or AI Denoise\n";
                 }
                 if (c != kCatChain)
                     for (int m = 0; m < kNumModules; ++m)
-                        if (presetCatForModule(m) != c && m != kModDenoise && m != kModInput && !moduleEquals(t, def, m)) {
+                        if (presetCatForModule(m) != c && m != kModAi && m != kModInput && !moduleEquals(t, def, m)) {
                             allOk = false;
                             log << "   BAD   " << presetCatName(c) << "/" << pr.name << " changes another module\n";
                         }

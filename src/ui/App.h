@@ -30,7 +30,6 @@ public:
         int style = -1;             // UI style index from --style (-1 = from settings)
         int module = kModGate;      // initially selected module
         std::string overrides;      // "key = value" lines applied after loading (--set)
-        bool learnAtStart = false;  // --learn: start a noise-profile capture right away (screenshots)
         std::string debugOpen;      // --ui-open (screenshots): chainpresets | presets | save | resetall | knobedit | styles | band2
         bool apo = false;           // --apo: control the installed APO instead of the local engine
         int layout = -1;            // --layout N: experimental layout (0 = classic, 1-8 = concept N; -1 = from settings)
@@ -99,11 +98,6 @@ public:
     int pbBand = 0;
     int pbLayer = 0;                // playback page edits 0 = the base, 1 = the mode layer
 
-    // Denoise noise-profile capture (the result is copied into p by frame()).
-    void startLearn();
-    bool learning() const { return learnPending_ != 0; }
-    float learnProgress() const;
-    void clearLearnedProfile();
 
     // ---------------------------------------------------------------- edit actions (each is one undo step)
     void undo();
@@ -155,7 +149,6 @@ private:
     void beginAction();                         // call before an explicit edit (preset load, reset, ...)
     void endAction(const char* label);          // ...and after it: records exactly one step
     void refreshPresetState();
-    void pollLearn();                           // copies a finished noise capture into p
 
     // ---- UI pieces
     void topBar(float height);
@@ -205,9 +198,6 @@ private:
     std::vector<HistoryEntry> pullBuf_ = std::vector<HistoryEntry>(8192);
     std::vector<float> scopeBuf_ = std::vector<float>(Spectrum::N);
     float inHoldT_ = 0, outHoldT_ = 0, rawHoldT_[2] = {0, 0};
-    uint32_t learnPending_ = 0;
-    double learnT0_ = 0.0;      // when the pending request was (re)sent
-    bool learnFailed_ = false;  // the last request timed out (no audio reached the engine)
 
     // undo
     UndoHistory history_;
@@ -253,6 +243,8 @@ private:
     std::string obError_;
     double obT0_ = 0.0, obStartedAt_ = 0.0, obQuietT0_ = 0.0;
     int obQuietState_ = 0;                     // room measurement: 0 not yet, 1 measuring, 2 done
+    uint64_t obQuietHist_ = 0;                 // history entries written when the measurement started
+    bool obQuietFailed_ = false;               // the last measurement got no audio
     float obMeasuredThr_ = -50.0f;
     std::wstring apoGuidFor(const std::wstring& captureId) const;   // APO on that mic ("" = default mic)? -> its guid
     std::string notice_;                        // short message shown at the bottom for a few seconds
@@ -300,7 +292,6 @@ const char* moduleHelp(int module);      // "?" tooltip
 
 // Module views (Views.cpp). Each fills the area under the module header.
 void inputView(App& a);
-void denoiseView(App& a);
 void aiView(App& a);
 void gateView(App& a);
 void eqView(App& a);

@@ -226,7 +226,7 @@ int main() {
         if (SharedState* s = ui.state()) {
             std::printf("  section %ls\n", ui.name().c_str());
             VoiceParams p = defaultVoiceParams();
-            p.denoise.enabled = p.gate.enabled = p.eq.enabled = p.comp.enabled = p.sat.enabled = 0;
+            p.ai.enabled = p.gate.enabled = p.eq.enabled = p.comp.enabled = p.sat.enabled = 0;
             p.output.gainDb = 6.0f;
             p.output.softClip = 0;
             s->params.write(p);

@@ -185,66 +185,6 @@ static void testLeveler() {
     }
 }
 
-static void testDenoiser() {
-    std::printf("denoiser learns hiss, attenuates it, leaves voice bands alone\n");
-    const double fs = 48000;
-    Denoiser d;
-    d.prepare(fs);
-    DenoiseParams p;
-    d.setParams(p);
-    uint32_t seed = 3;
-    auto noise = [&] { seed = seed * 1664525u + 1013904223u; return 0.002f * ((int32_t)seed / 2147483648.0f); };
-    float blk[kSubBlock];
-    d.startLearning(1.0f);
-    for (int i = 0; i < (int)fs * 2 / kSubBlock; ++i) {
-        for (auto& v : blk) v = noise();
-        d.process(blk, kSubBlock);
-    }
-    float prof[kDenoiseBands];
-    CHECK(d.takeLearnedProfile(prof), "profile ready");
-    for (int b = 0; b < kDenoiseBands; ++b) p.floorDb[b] = prof[b];
-    p.enabled = 1;
-    p.learned = 1;
-    p.reductionDb = 10;
-    d.setParams(p);
-    double inSq = 0, outSq = 0;
-    for (int i = 0; i < (int)fs * 2 / kSubBlock; ++i) {
-        for (auto& v : blk) v = noise();
-        float in[kSubBlock];
-        std::copy(blk, blk + kSubBlock, in);
-        d.process(blk, kSubBlock);
-        if (i > (int)fs / kSubBlock)
-            for (int k = 0; k < kSubBlock; ++k) { inSq += in[k] * in[k]; outSq += blk[k] * blk[k]; }
-    }
-    const double nr = 10 * std::log10(outSq / inSq);
-    CHECK(nr < -6.0 && nr > -16.0, "noise reduced by %.1f dB", nr);
-    // A loud 1 kHz tone on top of the noise: its band must open up (near-unity gain).
-    const double g = sineGainDb(fs, 1000, [&](float* x, int n) {
-        for (int k = 0; k < n; ++k) x[k] += noise();
-        d.process(x, n);
-    }, 0.1f);
-    CHECK(g > -1.0, "voice band kept: %.2f dB", g);
-
-    // The point of a spectral denoiser: noise is reduced *while* the voice is there.
-    // Tone at 300 Hz + noise; measure what's left above 3 kHz (noise only).
-    Biquad hpIn[2], hpOut[2];
-    for (int s = 0; s < 2; ++s) hpIn[s].c = hpOut[s].c = design::highpass(fs, 3000, 0.707);
-    double nIn = 0, nOut = 0;
-    for (int i = 0; i < (int)fs * 2 / kSubBlock; ++i) {
-        float in[kSubBlock];
-        for (int k = 0; k < kSubBlock; ++k) blk[k] = 0.1f * (float)std::sin(2 * kPi * 300 * (i * kSubBlock + k) / fs) + noise();
-        std::copy(blk, blk + kSubBlock, in);
-        d.process(blk, kSubBlock);
-        for (int k = 0; k < kSubBlock; ++k) {
-            const double a = hpIn[1].process(hpIn[0].process(in[k])), b = hpOut[1].process(hpOut[0].process(blk[k]));
-            if (i > (int)fs / kSubBlock) { nIn += a * a; nOut += b * b; }
-        }
-    }
-    const double under = 10 * std::log10(nOut / nIn);
-    CHECK(under < -6.0, "noise under the voice reduced by %.1f dB", under);
-    CHECK(d.latencySamples() == 512, "latency reported: %d", d.latencySamples());
-}
-
 static void testPresetFiles() {
     std::printf("preset files use only known keys\n");
     std::set<std::string> known;
@@ -269,7 +209,7 @@ static void testPresetFiles() {
                 CHECK(k.rfind((cat == "color" ? std::string("color") : cat) + ".", 0) == 0, "%s: key '%s' outside category",
                       e.path().filename().string().c_str(), k.c_str());
             else
-                CHECK(k.rfind("input.", 0) != 0 && k != "bypass" && k != "denoise.learned" && k.rfind("denoise.floor", 0) != 0,
+                CHECK(k.rfind("input.", 0) != 0 && k != "bypass" && k.rfind("ai.", 0) != 0,
                       "%s: chain preset must not set '%s'", e.path().filename().string().c_str(), k.c_str());
         }
     }
@@ -351,7 +291,6 @@ int main() {
     testSaturationAutoGain();
     testCompressorCurve();
     testLeveler();
-    testDenoiser();
     testGateAndIdle();
     testExtremeParams();
     testPresetFiles();

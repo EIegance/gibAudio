@@ -38,14 +38,6 @@ template <typename V> void visit(VoiceParams& p, V&& v) {
     v("input.gain", p.input.gainDb);
     v("input.invert", p.input.invertPolarity);
 
-    v("denoise.on", p.denoise.enabled);
-    v("denoise.reduction", p.denoise.reductionDb);
-    v("denoise.margin", p.denoise.marginDb);
-    v("denoise.attack", p.denoise.attackMs);
-    v("denoise.release", p.denoise.releaseMs);
-    v("denoise.quality", p.denoise.quality);
-    v("denoise.learned", p.denoise.learned);
-    for (int i = 0; i < kDenoiseBands; ++i) v("denoise.floor" + std::to_string(i + 1), p.denoise.floorDb[i]);
 
     v("gate.on", p.gate.enabled);
     v("gate.threshold", p.gate.thresholdDb);
@@ -170,13 +162,12 @@ void deserializeParams(const std::string& text, VoiceParams& p) {
         else
             value = (int32_t)std::strtol(it->second.c_str(), nullptr, 10);
     });
-    // Noise profiles from before the spectral denoiser had 10 bands with another
-    // meaning: drop them (the user re-learns in 4 seconds).
-    if (kv.count("denoise.floor1") && !kv.count("denoise.floor" + std::to_string(kDenoiseBands))) {
-        const DenoiseParams d;
-        p.denoise.learned = 0;
-        for (int b = 0; b < kDenoiseBands; ++b) p.denoise.floorDb[b] = d.floorDb[b];
-    }
+    // The learned-profile Denoise module was replaced by AI Denoise: settings that had it
+    // on (with a profile) and don't mention AI Denoise yet get AI Denoise instead.
+    const auto dOn = kv.find("denoise.on"), dLearned = kv.find("denoise.learned");
+    if (!kv.count("ai.on") && dOn != kv.end() && dLearned != kv.end() && std::strtol(dOn->second.c_str(), nullptr, 10) != 0 &&
+        std::strtol(dLearned->second.c_str(), nullptr, 10) != 0)
+        p.ai.enabled = 1;
 }
 
 } // namespace gib

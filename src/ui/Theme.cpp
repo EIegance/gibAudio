@@ -139,7 +139,7 @@ void studioDark() {
     scrollHover = rgb(70, 78, 95), scrollActive = rgb(90, 99, 118);
     static const ImU32 mod[kModuleColors] = {
         rgb(110, 158, 255),   // Input: blue
-        rgb(170, 140, 255),   // Denoise: violet
+        rgb(170, 140, 255),   // AI Denoise: violet
         rgb(56, 214, 196),    // Gate: teal
         rgb(242, 204, 82),    // EQ: gold
         rgb(255, 150, 66),    // Compressor: orange
@@ -644,9 +644,9 @@ void endScreenInk() {
 ImU32 bandColor(int i, int alpha) { return withAlpha(g_band[i & 7], alpha); }
 
 ImU32 moduleColor(int module, int alpha) {
-    // Styles define 7 module colors (input, denoise, gate, eq, comp, color, output); AI Denoise
-    // shares Denoise's: both remove noise.
-    static constexpr int kSlot[kNumModules] = {0, 1, 2, 1, 3, 4, 5, 6};
+    // Styles define 7 module colors (input, noise removal, gate, eq, comp, drive, output);
+    // slot 1 belonged to the old learned-profile Denoise and now colours AI Denoise.
+    static constexpr int kSlot[kNumModules] = {0, 2, 1, 3, 4, 5, 6};
     if (module < 0 || module >= kNumModules) return withAlpha(col::accent, alpha);
     return withAlpha(g_module[kSlot[module]], alpha);
 }

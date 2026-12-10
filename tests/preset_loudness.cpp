@@ -21,7 +21,7 @@
 // stated input level. Background hiss stays at -62 dBFS regardless of level.
 //
 // Preset semantics follow docs/PRESETS.md: start from defaultVoiceParams(), apply the
-// preset's keys. The denoiser is always forced off (it needs a learned profile).
+// preset's keys.
 //
 // Usage: preset_loudness [--nogate] [preset.ini | folder]...   (default: presets/comp + presets/chain)
 //   --nogate  turn the gate off in every preset, to hear what the compressor alone does
@@ -208,7 +208,6 @@ bool loadPreset(const fsys::path& file, Preset& p) {
     // Module and chain presets both start from defaults (Input is default here anyway).
     p.params = defaultVoiceParams();
     deserializeParams(text, p.params);
-    p.params.denoise.enabled = 0;   // needs a learned noise profile
     return true;
 }
 

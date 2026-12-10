@@ -133,7 +133,7 @@ The same `VoiceChain` runs in several hosts:
   (`Local\` when it lacks `SeCreateGlobalPrivilege`, e.g. in tests) that holds the whole
   `SharedState`, with a DACL letting authenticated users map it. The UI opens it, writes
   params through the seqlock and reads telemetry. If several instances run (SFX mode),
-  one "owner" publishes telemetry and handles noise learning, and another takes over
+  one "owner" publishes telemetry, and another takes over
   if the owner goes quiet for 0.5 s.
 - Persistence: the UI saves `%ProgramData%\gibAudio\endpoints\<guid>.ini`; the APO loads it
   when it creates a fresh section, so the mic is processed from boot without the UI.

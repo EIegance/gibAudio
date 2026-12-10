@@ -12,7 +12,7 @@ presets/<category>/<Preset Name>.ini       factory presets (shipped next to gibA
 %APPDATA%\gibAudio\presets\<category>\     user presets (saved from the UI)
 ```
 
-Categories: `chain`, `denoise`, `gate`, `eq`, `comp`, `color`, `output`.
+Categories: `chain`, `gate`, `eq`, `comp`, `color`, `output`.
 (No `input` presets: channel selection depends on the user's hardware.)
 
 ## Header keys (required)
@@ -29,8 +29,7 @@ preset.author = gibAudio
 
 | Category | Allowed key prefixes | Never include |
 |---|---|---|
-| chain | `denoise.` `gate.` `eq.` `comp.` `color.` `output.` | `input.*`, `bypass`, `denoise.learned`, `denoise.floorN` |
-| denoise | `denoise.` | `denoise.learned`, `denoise.floorN` |
+| chain | `gate.` `eq.` `comp.` `color.` `output.` | `input.*`, `ai.*`, `bypass` |
 | gate | `gate.` | |
 | eq | `eq.` | |
 | comp | `comp.` | |
@@ -43,8 +42,10 @@ preset.author = gibAudio
   (`defaultVoiceParams()`), then the preset's keys are applied. Omitted keys mean
   "default", so a preset only needs the keys it changes, but writing the important
   ones explicitly is clearer.
-- **Chain preset**: every module except Input is reset to default, the user's learned
-  denoise profile (`denoise.learned`, `denoise.floorN`) is kept, then the keys are applied.
+- **Chain preset**: every module except Input and AI Denoise is reset to default, then the
+  keys are applied. AI Denoise (on/off, strength) is the user's choice, not part of a sound.
+- `denoise.*` keys (the learned-profile Denoise module, removed in favour of AI Denoise) are
+  ignored. In settings files, `denoise.on = 1` with a learned profile turns AI Denoise on once.
 - `color.bandN.*` for N > `color.bands` and disabled EQ bands are allowed (ignored by the DSP).
 - The Drive module (called Color before its rework) keeps the `color` category, folder and
   `color.*` keys. `color.bandN.style` is a number that never changes meaning:

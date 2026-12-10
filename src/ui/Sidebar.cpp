@@ -267,10 +267,11 @@ void Layouts::sidebar(App& a, float dt) {
             if (f > 0.5f)
                 dl->AddRectFilled(ImVec2(ind.Max.x - 2.0f * s - f, ind.Min.y + 2.0f * s), ImVec2(ind.Max.x - 2.0f * s, ind.Max.y - 2.0f * s), g < 0 ? col::warm : col::boost);
             PlotFrameBorder(dl, ind, PlotKind::Well);
-        } else if (m == kModDenoise && a.learning()) {
+        } else if (m == kModAi && on) {   // how much the network removes right now
             PlotFrame(dl, ind, PlotKind::Well);
-            dl->AddRectFilled(ImVec2(ind.Min.x + 2.0f * s, ind.Min.y + 2.0f * s),
-                              ImVec2(ind.Min.x + 2.0f * s + (ind.GetWidth() - 4.0f * s) * std::clamp(a.learnProgress(), 0.0f, 1.0f), ind.Max.y - 2.0f * s), mc);
+            const float rd = a.shared().tel.aiReductionDb.load(std::memory_order_relaxed);
+            const float f = std::clamp(-rd / 30.0f, 0.0f, 1.0f) * (ind.GetWidth() - 4.0f * s);
+            if (f > 0.5f) dl->AddRectFilled(ImVec2(ind.Max.x - 2.0f * s - f, ind.Min.y + 2.0f * s), ImVec2(ind.Max.x - 2.0f * s, ind.Max.y - 2.0f * s), mc);
             PlotFrameBorder(dl, ind, PlotKind::Well);
         }
         ImGui::PopID();

@@ -152,13 +152,6 @@ bool pedalExtra(App& a, int m, const ImRect& r) {
         Tip("Which device channel carries your mic.");
         return false;
     }
-    case kModDenoise:
-        ImGui::BeginDisabled(a.learning());
-        if (TextButton(a.learning() ? "Listening..." : a.p.denoise.learned ? "Learn again" : "Learn noise", Icon::Learn,
-                       "Measures 4 seconds of your room's background noise. Stay quiet while it runs.", w, !a.p.denoise.learned))
-            a.startLearn();
-        ImGui::EndDisabled();
-        return false;
     case kModGate:
         return Toggle("SC high-pass", &a.p.gate.sidechainHpEnabled, "The gate ignores rumble and desk thumps below the cutoff when deciding to open.", w);
     case kModEq: {
@@ -201,7 +194,7 @@ bool pedalExtra(App& a, int m, const ImRect& r) {
     }
 }
 
-bool hasPedalExtra(int m) { return m == kModInput || m == kModDenoise || m == kModGate || m == kModEq || m == kModComp || m == kModOutput; }
+bool hasPedalExtra(int m) { return m == kModInput || m == kModGate || m == kModEq || m == kModComp || m == kModOutput; }
 
 } // namespace
 
