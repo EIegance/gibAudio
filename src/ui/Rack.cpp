@@ -23,6 +23,7 @@ struct RackState {
     unsigned open = 0;       // bit per module
     bool loaded = false;
     bool wheelTaken = false; // a field used the wheel this frame
+    int scrollTo = -1;       // unit to bring into view (just opened)
 } g;
 
 void screw(ImDrawList* dl, ImVec2 c, float r) {
@@ -84,10 +85,8 @@ bool Layouts::valueField(const KeyKnob& k, float width, ImU32 color) {
     if (hov || act) dl->AddRect(r.Min, r.Max, withAlpha(c, 200), 3.0f * s);
     char buf[32];
     formatValue(buf, sizeof(buf), *k.v, k.unit);
-    beginScreenInk();
     const ImVec2 ts = ImGui::CalcTextSize(buf);
     dl->AddText(ImVec2(std::floor(r.GetCenter().x - ts.x * 0.5f), std::floor(r.GetCenter().y - ts.y * 0.5f - 1.0f * s)), col::text, buf);
-    endScreenInk();
     if (hov && !act && k.tip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         ImGui::SetTooltip("%s\n%s\n\nDrag up/down or use the wheel (Shift = fine). Double-click: default.", k.label, k.tip);
     return *k.v != before;
@@ -115,9 +114,7 @@ void Layouts::meterBridge(App& a, const ImRect& r) {
         char t[16];
         if (hold < -99.0f) std::snprintf(t, sizeof(t), "-inf");
         else std::snprintf(t, sizeof(t), "%.1f", hold);
-        beginScreenInk();
         dl->AddText(ImVec2(std::floor(vr.GetCenter().x - ImGui::CalcTextSize(t).x * 0.5f), std::floor(cy - fh * 0.5f)), hold > -0.5f ? col::closed : col::text, t);
-        endScreenInk();
     };
     level(r.Min.x, "IN", a.inDb, a.inHold);
     level(r.Max.x - barW, "OUT", a.outDb, a.outHold);
@@ -198,14 +195,14 @@ void Layouts::rack(App& a, const ImRect& area, float dt) {
     // ---- the units
     const ImRect col(ImVec2(area.Min.x, bridge.Max.y + gap), area.Max);
     const float unitH = std::floor(54.0f * s);
-    const float viewH = std::floor(std::clamp(col.GetHeight() - unitH - gap, 470.0f * s, 600.0f * s));
+    const float viewH = std::floor(std::clamp(col.GetHeight() - unitH - gap, 470.0f * s, 580.0f * s));
     ImGui::SetCursorScreenPos(col.Min);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild("##rack", col.GetSize(), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
     ImDrawList* cdl = ImGui::GetWindowDrawList();
     const ImGuiIO& io = ImGui::GetIO();
-    const float w = ImGui::GetContentRegionAvail().x - (ImGui::GetScrollMaxY() > 0.0f ? 4.0f * s : 0.0f);
+    const float w = ImGui::GetContentRegionAvail().x - (ImGui::GetScrollMaxY() > 0.0f ? ImGui::GetStyle().ScrollbarSize + 3.0f * s : 0.0f);
     const float x0 = ImGui::GetCursorScreenPos().x;
     float y = ImGui::GetCursorScreenPos().y;
     bool overView = false;
@@ -215,6 +212,10 @@ void Layouts::rack(App& a, const ImRect& area, float dt) {
         const ImU32 mc = moduleColor(m);
         const bool on = moduleOn(a, m);
         ImGui::PushID(m);
+        if (g.scrollTo == m && open) {   // opened last frame: its top to the top of the column
+            ImGui::SetScrollY(std::max(0.0f, y - ImGui::GetWindowPos().y + ImGui::GetScrollY()));
+            g.scrollTo = -1;
+        }
         if (!open) {
             // ------------------------------------------------------------ 1U
             const ImRect r(ImVec2(x0, y), ImVec2(x0 + w, y + unitH));
@@ -223,6 +224,7 @@ void Layouts::rack(App& a, const ImRect& area, float dt) {
             ImGui::SetNextItemAllowOverlap();
             if (ImGui::InvisibleButton("##unit", in.GetSize())) {
                 g.open |= 1u << m;
+                g.scrollTo = m;
                 a.module = m;
                 a.markDirty();
             }
