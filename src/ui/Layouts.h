@@ -43,6 +43,10 @@ struct Layouts {
     // ---- the layouts
     static void pedalboard(App& a, const ImRect& area, float dt);    // Pedalboard.cpp
     static void sidebar(App& a, float dt);                           // Sidebar.cpp (whole window)
+    static void mini(App& a, float dt);                              // Mini.cpp (whole window)
+    static void miniEnter(App& a, int fromLayout);
+    static void miniLoad(const std::map<std::string, std::string>& kv);
+    static std::string miniSave();
     // small pieces (Sidebar.cpp)
     static void presetNameBox(App& a, int cat, float width);         // preset name that opens the browser popup
     static void openSavePreset(App& a, int cat);

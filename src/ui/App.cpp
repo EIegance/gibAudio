@@ -225,6 +225,7 @@ void App::engineInit() {
 void App::engineShutdown() {
     if (engine_) engine_->stop();
     apo_.setMonitor(false);
+    if (muted_) apo_.publish(p);   // the mute is ours: never leave it in the APO's file
     apo_.flush();
 }
 
@@ -240,7 +241,7 @@ void App::useShared(SharedState* s) {
     if (s == shared_) return;
     shared_ = s;
     histFrom_ = s->history.written.load(std::memory_order_relaxed);
-    s->params.write(p);
+    s->params.write(engineParams());
     // A noise capture asked of the previous engine (e.g. the APO's section before Windows
     // audio restarted, or the wait placeholder) would never be answered: ask this one.
     if (learnPending_) {
@@ -302,6 +303,7 @@ void App::restartEngine() {
         return;
     }
     apo_.setMonitor(false);
+    if (muted_) apo_.publish(p);
     apo_.flush();
     apo_.disconnect();
     useShared(sharedOwned_.get());
@@ -316,7 +318,7 @@ void App::apoTick() {
         if (!monitoring()) apo_.setMonitor(true);
         if (apo_.connect(apoGuid_)) useShared(apo_.state());
     }
-    apo_.publish(p);
+    apo_.publish(engineParams());
     apo_.pump();
 
     std::string name = "mic";
@@ -645,7 +647,7 @@ void App::init(const Options& o) {
         for (auto& e : apoEps_) found |= e.guid == apoGuid_;
         apoMode_ = found;
     }   // a local mic that has the APO is switched to APO mode by restartEngine()
-    shared_->params.write(p);
+    shared_->params.write(engineParams());
     base_ = prev_ = current();
     refreshPresetState();
     restartEngine();
@@ -658,8 +660,19 @@ void App::shutdown() {
 }
 
 void App::commit() {
-    shared_->params.write(p);
+    shared_->params.write(engineParams());
     markDirty();
+}
+
+VoiceParams App::engineParams() const {
+    VoiceParams q = p;
+    if (muted_) q.output.gainDb = -200.0f;
+    return q;
+}
+
+void App::setMuted(bool m) {
+    muted_ = m;
+    shared_->params.write(engineParams());
 }
 
 void App::markDirty() {
@@ -780,7 +793,7 @@ void App::setCurrent(const EditState& s) {
     pbBand = std::clamp(pbBand, 0, std::max(0, pb.numBands - 1));
     eqBand = std::clamp(eqBand, 0, kEqBands - 1);
     satBand = std::clamp(satBand, 0, std::max(0, p.sat.numBands - 1));
-    shared_->params.write(p);
+    shared_->params.write(engineParams());
     markDirty();
 }
 
@@ -837,7 +850,7 @@ void App::endAction(const char* label) {
     prev_ = cur;
     eqBand = std::clamp(eqBand, 0, kEqBands - 1);
     satBand = std::clamp(satBand, 0, std::max(0, p.sat.numBands - 1));
-    shared_->params.write(p);
+    shared_->params.write(engineParams());
     markDirty();
     refreshPresetState();
 }

@@ -48,6 +48,7 @@ ComPtr<IDXGISwapChain> g_swap;
 ComPtr<ID3D11RenderTargetView> g_rtv;
 UINT g_resizeW = 0, g_resizeH = 0;
 float g_dpiScale = 1.0f;
+int g_mini = 0;   // mini mode (App::miniShape): 0 normal window, 1 strip, 2 tile
 bool g_dpiChanged = false;
 
 // ---- tray
@@ -256,7 +257,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_GETMINMAXINFO: {
         auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
-        mm->ptMinTrackSize = {(LONG)(1240 * g_dpiScale), (LONG)(760 * g_dpiScale)};
+        if (g_mini) mm->ptMinTrackSize = {(LONG)(120 * g_dpiScale), (LONG)(40 * g_dpiScale)};
+        else mm->ptMinTrackSize = {(LONG)(1240 * g_dpiScale), (LONG)(760 * g_dpiScale)};
         return 0;
     }
     case WM_SYSCOMMAND:
@@ -405,6 +407,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
             if (auto f = (DwmSetAttr)GetProcAddress(dwm, "DwmSetWindowAttribute")) f(hwnd, 20, &darkBar, sizeof(darkBar));
     };
     bool lightBar = gib::ui::uiStyleIsLight(), onTop = false;
+    WINDOWPLACEMENT normalPlacement{};   // the full window, while in mini mode
     applyTitleBar(lightBar);
     // Settings > APP ICON (trying the icon concepts): window, taskbar and tray. The first pair
     // (loaded before the settings, also the class icons) is kept; later ones are freed.
@@ -486,7 +489,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         // Settings the window shell owns: title bar colour (light styles) and always-on-top.
         if (gib::ui::uiStyleIsLight() != lightBar) applyTitleBar(lightBar = !lightBar);
         if (app.appIcon() != iconChoice) applyIcon(app.appIcon());
-        if (app.alwaysOnTop() != onTop) {
+        // Mini mode (layout concept 5): the window itself becomes a borderless strip or tile.
+        if (const int mini = app.miniShape(); mini != g_mini) {
+            const LONG vis = GetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE;
+            if (!g_mini) {
+                normalPlacement.length = sizeof(normalPlacement);
+                GetWindowPlacement(hwnd, &normalPlacement);
+                if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            g_mini = mini;
+            if (mini) {
+                MONITORINFO mi{sizeof(mi)};
+                GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+                const int mw = (int)((mini == 1 ? 840 : 300) * g_dpiScale), mh = (int)((mini == 1 ? 52 : 196) * g_dpiScale);
+                const int margin = (int)(12 * g_dpiScale);
+                const int mx = mini == 1 ? (mi.rcWork.left + mi.rcWork.right - mw) / 2 : mi.rcWork.right - mw - margin;
+                const int my = mini == 1 ? mi.rcWork.top + margin : mi.rcWork.bottom - mh - margin;
+                SetWindowLongW(hwnd, GWL_STYLE, (LONG)(WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX) | vis);
+                SetWindowPos(hwnd, nullptr, mx, my, mw, mh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            } else {
+                SetWindowLongW(hwnd, GWL_STYLE, (LONG)WS_OVERLAPPEDWINDOW | vis);
+                SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                normalPlacement.showCmd = normalPlacement.showCmd == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE;
+                SetWindowPlacement(hwnd, &normalPlacement);
+            }
+        }
+        if (const bool wantTop = g_mini ? app.miniPinned() : app.alwaysOnTop(); wantTop != onTop) {
             onTop = !onTop;
             SetWindowPos(hwnd, onTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -521,6 +549,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         if (!snapshot.empty() && frames == 115) {   // ~1.9 s in: mid-sentence
             savePng(snapshot);
             running = false;
+        }
+        if (app.takeMiniDrag() && snapshot.empty()) {   // mini mode: the plate is the title bar
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            ImGui::GetIO().AddMouseButtonEvent(0, false);   // the move loop swallowed the release
         }
         const HRESULT pr = g_swap->Present(0, 0);
         if (pr == DXGI_STATUS_OCCLUDED) Sleep(100);

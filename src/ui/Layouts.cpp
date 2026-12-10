@@ -24,7 +24,7 @@ const LayoutInfo kLayouts[kNumLayouts] = {
     {"Simple", "Four macro knobs and voice tiles.", false},
     {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
-    {"Mini", "A small always-on-top strip or tile.", false},
+    {"Mini", "A small always-on-top strip or tile.", true},
     {"Dashboard", "Mic and playback side by side.", false},
     {"Console", "The chain as channel strips.", false},
     {"Playback v2", "Reorganised playback page.", false},
@@ -40,6 +40,7 @@ const char* Layouts::description(int l) { return kLayouts[l >= 0 && l < kNumLayo
 bool Layouts::frame(App& a, float dt) {
     switch (a.layout_) {
     case kLayoutSidebar: sidebar(a, dt); return true;
+    case kLayoutMini: mini(a, dt); return true;
     default: return false;
     }
 }
@@ -71,6 +72,7 @@ bool Layouts::settingsUi(App& a, float width, float height) {
         else std::snprintf(buf, size, "%d  %s", i, kLayouts[i].name);
     };
     char cur[48];
+    bool closeSettings = false;
     title(a.layout_, cur, sizeof(cur));
     if (ComboBegin("##layout", cur, std::min(width - 20.0f * s, 260.0f * s))) {
         for (int i = 0; i < kNumLayouts; ++i) {
@@ -78,6 +80,10 @@ bool Layouts::settingsUi(App& a, float width, float height) {
             char t[48];
             title(i, t, sizeof(t));
             if (ImGui::Selectable(t, a.layout_ == i) && a.layout_ != i) {
+                if (i == kLayoutMini) {   // the window shrinks: remember where to return, close Settings
+                    miniEnter(a, a.layout_);
+                    closeSettings = true;
+                }
                 a.layout_ = i;
                 changed = true;
             }
@@ -85,6 +91,7 @@ bool Layouts::settingsUi(App& a, float width, float height) {
         }
         ImGui::EndCombo();
     }
+    if (closeSettings) ImGui::CloseCurrentPopup();
     Tip("Layout concepts to try. They all drive the same engine, presets and settings; switch back any time.");
     ImGui::SetCursorScreenPos(p0);
     ImGui::Dummy(ImVec2(width, height));
@@ -92,8 +99,11 @@ bool Layouts::settingsUi(App& a, float width, float height) {
     return changed;
 }
 
-void Layouts::load(App&, const std::map<std::string, std::string>& kv) { pedalLoad(kv); }
+void Layouts::load(App&, const std::map<std::string, std::string>& kv) {
+    pedalLoad(kv);
+    miniLoad(kv);
+}
 
-std::string Layouts::save(const App&) { return pedalSave(); }
+std::string Layouts::save(const App&) { return pedalSave() + miniSave(); }
 
 } // namespace gib::ui
