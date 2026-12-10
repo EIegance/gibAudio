@@ -9,7 +9,7 @@ while you game.
 
 ## Features
 
-- **Gate → EQ → Compressor → Color → Output.** The gate runs first, and while it's
+- **Denoise → Gate → EQ → Compressor → Color → Output.** The gate runs first, and while it's
   closed everything after it sleeps, so background noise between sentences costs
   almost no CPU.
 - **Noise gate**: open/close thresholds (hysteresis), attack/hold/release, range,
@@ -18,8 +18,16 @@ while you game.
   "Set from noise floor" sets the threshold for you.
 - **8-band EQ**: bell, shelves, low/high cut (12–48 dB/oct), notch, drawn over a
   live pre/post spectrum with draggable nodes.
-- **Compressor**: soft knee, smooth log-domain detector, auto makeup, parallel mix,
-  transfer curve with a live level dot and a gain-reduction history.
+- **Compressor + Leveler**: soft knee, auto makeup, parallel mix. The Leveler lifts
+  quiet speech toward a target (e.g. -30 dB) but never boosts anything below a floor,
+  so background noise stays down. The gain map shows the leveling window and the
+  protected noise zone, and the history shows boost and reduction.
+- **Denoise**: learns your room's noise in 4 seconds, then gently turns down only the
+  bands where nothing but noise is present (10-band dynamic EQ, ~0.15% CPU).
+- **Presets**: 18 full-chain voice presets (podcast, streamer, deep/bright voice,
+  noisy room, whisper, vintage, telephone...) plus teaching presets for every module,
+  and your own presets. Undo/redo (Ctrl+Z / Ctrl+Y) for every change, reset per knob,
+  module or everything, and typed values ("1.2k", "-3 db").
 - **Color**: 1–6 band saturation (Warm Tube, Tape, Tube Drive, Soft Clip, Hard
   Clip, Foldback) with drive/bias/mix per band, phase-compensated Linkwitz-Riley
   crossovers, Off/2x/4x oversampling and auto gain. The live CPU readout shows what
@@ -31,7 +39,11 @@ while you game.
 | | |
 |---|---|
 | ![EQ](docs/img/eq.png) | ![Compressor](docs/img/comp.png) |
-| ![Color](docs/img/color.png) | |
+| ![Color](docs/img/color.png) | ![Denoise](docs/img/denoise.png) |
+
+Live on a real mic through the APO (gate closed on room noise, everything after it asleep):
+
+![APO live](docs/img/apo-live.png)
 
 ## Performance
 

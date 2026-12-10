@@ -6,10 +6,15 @@
 //
 // Command line:
 //   --demo                 use the synthetic voice instead of a microphone
-//   --module <name>        start on input|gate|eq|comp|color|output
+//   --module <name>        start on input|denoise|gate|eq|comp|color|output
 //   --snapshot <file.png>  render ~2 s with demo input, save a PNG, exit (no settings touched)
 //   --live                 with --snapshot: use the real default mic instead of the demo
 //   --set key=value        override a parameter (see settings.ini keys), repeatable
+//   --learn                start a noise-profile capture right away (for screenshots of the Denoise view)
+//   --ui-open <what>       with --snapshot: open something first: chainpresets | presets | save | resetall | knobedit
+//                          (append -tag to the preset ones for the "By tag" grouping)
+//   --size <W>x<H>         initial window size in unscaled pixels (default 1440x880)
+//   --selftest <log.txt>   run the undo/redo/reset/preset/value-parsing checks, write a log, exit (code 0 = all passed)
 #include "ui/App.h"
 #include "ui/Theme.h"
 
@@ -128,7 +133,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_GETMINMAXINFO: {
         auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
-        mm->ptMinTrackSize = {(LONG)(1000 * g_dpiScale), (LONG)(640 * g_dpiScale)};
+        mm->ptMinTrackSize = {(LONG)(1240 * g_dpiScale), (LONG)(760 * g_dpiScale)};
         return 0;
     }
     case WM_SYSCOMMAND:
@@ -155,7 +160,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     gib::ui::App::Options opt;
-    std::wstring snapshot;
+    std::wstring snapshot, selftest;
+    int winW = 1440, winH = 880;
     bool live = false;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -165,6 +171,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         else if (a == L"--module" && i + 1 < argc) opt.module = moduleFromName(argv[++i]);
         else if (a == L"--snapshot" && i + 1 < argc) snapshot = argv[++i];
         else if (a == L"--live") live = true;   // snapshot with the real input device
+        else if (a == L"--apo") opt.apo = live = true;   // attach to the installed APO (first mic that has it)
+        else if (a == L"--learn") opt.learnAtStart = true;
+        else if (a == L"--size" && i + 1 < argc) {
+            const std::wstring sz = argv[++i];
+            const auto xpos = sz.find(L'x');
+            if (xpos != std::wstring::npos) {
+                winW = std::max(640, _wtoi(sz.substr(0, xpos).c_str()));
+                winH = std::max(480, _wtoi(sz.substr(xpos + 1).c_str()));
+            }
+        }
+        else if (a == L"--selftest" && i + 1 < argc) selftest = argv[++i];
+        else if (a == L"--ui-open" && i + 1 < argc) {
+            for (wchar_t ch : std::wstring(argv[++i])) opt.debugOpen += (char)ch;
+        }
         else if (a == L"--set" && i + 1 < argc) {   // e.g. --set color.on=1
             const std::wstring kv = argv[++i];
             for (wchar_t ch : kv) opt.overrides += (char)ch;   // keys/values are ASCII
@@ -176,10 +196,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         opt.demo = !live;
         opt.persist = false;
     }
+    if (!selftest.empty()) {
+        opt.demo = true;
+        opt.persist = false;
+        opt.overrides.clear();
+    }
+    const bool headless = !snapshot.empty() || !selftest.empty();
 
     // Single instance (two hosts fighting over the same mic is never what you want).
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\GibAudio.SingleInstance");
-    if (snapshot.empty() && GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (!headless && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(L"GibAudioWindow", nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -198,7 +224,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
 
     const UINT dpi = GetDpiForSystem();
     g_dpiScale = dpi / 96.0f;
-    const int w = (int)(1440 * g_dpiScale), h = (int)(880 * g_dpiScale);
+    const int w = (int)((float)winW * g_dpiScale), h = (int)((float)winH * g_dpiScale);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"GibAudio", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
                                 nullptr, nullptr, inst, nullptr);
     g_dpiScale = GetDpiForWindow(hwnd) / 96.0f;
@@ -211,8 +237,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         MessageBoxW(hwnd, L"Could not create a Direct3D 11 device.", L"GibAudio", MB_ICONERROR);
         return 1;
     }
-    ShowWindow(hwnd, snapshot.empty() ? showCmd : SW_SHOWNOACTIVATE);
-    UpdateWindow(hwnd);
+    if (selftest.empty()) {
+        ShowWindow(hwnd, snapshot.empty() ? showCmd : SW_SHOWNOACTIVATE);
+        UpdateWindow(hwnd);
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -226,6 +254,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
 
     gib::ui::App app;
     app.init(opt);
+    if (!selftest.empty()) {
+        const bool ok = app.selfTest(selftest);
+        app.shutdown();
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+        DestroyWindow(hwnd);
+        if (mutex) CloseHandle(mutex);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
 
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     LARGE_INTEGER freq, last, now;
@@ -233,7 +272,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     QueryPerformanceCounter(&last);
     int frames = 0;
     bool running = true;
-    const float bg[4] = {14 / 255.0f, 16 / 255.0f, 20 / 255.0f, 1.0f};
+    const float bg[4] = {13 / 255.0f, 15 / 255.0f, 19 / 255.0f, 1.0f};
 
     while (running) {
         MSG msg;

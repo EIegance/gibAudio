@@ -1,4 +1,5 @@
-// GibAudio - module views.
+// GibAudio - module views. Each one fills the area under the module header with
+// titled panels: displays on top, a row of control panels at the bottom.
 #include "dsp/Compressor.h"
 #include "dsp/Equalizer.h"
 #include "dsp/Saturator.h"
@@ -6,6 +7,9 @@
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
 #include <imgui_internal.h>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 
 namespace gib::ui {
@@ -13,46 +17,80 @@ namespace gib::ui {
 namespace {
 
 float S() { return ImGui::GetFontSize() / 15.0f; }
-float knobRowH() { return 68.0f * S() * 0.82f + ImGui::GetTextLineHeight() * 2.0f + 6.0f * S(); }
+float gapPx() { return std::floor(8.0f * S()); }
+// Height of a control panel that holds one row of knobs.
+float ctrlRowH() { return PanelHeaderH() + KnobSize().y + std::floor(14.0f * S()); }
+// Width of a control panel that holds n knobs.
+float knobPanelW(int n, float cell = 84.0f) { return std::floor(((float)n * cell + 16.0f) * S()); }
 
-void dashedHLine(ImDrawList* dl, float x0, float x1, float y, ImU32 c, float th) {
-    const float dash = 6 * S(), gap = 4 * S();
-    for (float x = x0; x < x1; x += dash + gap) dl->AddLine(ImVec2(x, y), ImVec2(std::min(x + dash, x1), y), c, th);
+ImRect contentArea() {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 a = ImGui::GetContentRegionAvail();
+    return ImRect(p, ImVec2(p.x + std::floor(a.x), p.y + std::floor(a.y)));
 }
 
-void plotFrame(ImDrawList* dl, const ImRect& r) {
-    dl->AddRectFilled(r.Min, r.Max, col::plotBg, 4 * S());
-}
+// Lays knobs out left to right inside a panel's content rect.
+struct KnobRow {
+    float x, y, cell;
+    KnobRow(const ImRect& r, int n, float maxCell = 84.0f) {
+        cell = std::floor(std::min(r.GetWidth() / (float)n, maxCell * S()));
+        x = r.Min.x + std::floor((r.GetWidth() - cell * (float)n) * 0.5f);
+        y = r.Min.y + std::floor((r.GetHeight() - KnobSize().y) * 0.5f);
+    }
+    KnobStyle style(const char* tip, ImU32 color = 0) const {
+        KnobStyle k;
+        k.tip = tip;
+        k.color = color;
+        k.width = cell / S();
+        return k;
+    }
+    void place() {
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        x += cell;
+    }
+};
 
 void dbGrid(ImDrawList* dl, const ImRect& r, const DbAxis& ax, float step, bool labels, bool rightSide = false) {
-    ImGui::PushFont(fontSmall());
+    ImGui::PushFont(fontTiny());
     for (float d = std::ceil(ax.dbMin / step) * step; d <= ax.dbMax + 0.01f; d += step) {
-        const float y = ax.toY(d);
+        const float y = std::floor(ax.toY(d)) + 0.5f;
         dl->AddLine(ImVec2(r.Min.x, y), ImVec2(r.Max.x, y), d == 0.0f ? col::gridStrong : col::grid);
         if (labels) {
             char b[16];
             std::snprintf(b, sizeof(b), "%+.0f", d);
-            if (d == 0.0f) std::snprintf(b, sizeof(b), "0");
-            const float tx = rightSide ? r.Max.x - ImGui::CalcTextSize(b).x - 4 * S() : r.Min.x + 4 * S();
-            dl->AddText(ImVec2(tx, y - 14 * S()), col::textDim, b);
+            if (d == 0.0f) std::snprintf(b, sizeof(b), "0 dB");
+            const float tx = rightSide ? r.Max.x - ImGui::CalcTextSize(b).x - 5 * S() : r.Min.x + 5 * S();
+            if (y - 13 * S() > r.Min.y) dl->AddText(ImVec2(tx, y - 13 * S()), col::textDim, b);
         }
     }
     ImGui::PopFont();
 }
 
+// Wrapped helper text filling a panel's content rect.
+void panelText(const ImRect& r, const char* text, bool small = false, ImU32 color = col::textDim) {
+    ImGui::SetCursorScreenPos(ImVec2(r.Min.x + 2 * S(), r.Min.y));
+    ImGui::PushClipRect(r.Min, r.Max, true);
+    ImGui::PushTextWrapPos(r.Max.x - ImGui::GetWindowPos().x);
+    ImGui::PushFont(small ? fontSmall() : ImGui::GetIO().Fonts->Fonts[0]);
+    ImGui::TextColored(toVec4(color), "%s", text);
+    ImGui::PopFont();
+    ImGui::PopTextWrapPos();
+    ImGui::PopClipRect();
+}
+
 // Aggregates the history into one value per pixel column.
 struct Column {
-    float in = -120, out = -120, det = -120, gain = 0, compIn = -120, gr = 0;
+    float in = -120, out = -120, det = -120, gain = 0, compIn = -120, gr = 0, boost = 0;
     bool open = true, valid = false;
 };
 void aggregate(const App& a, float seconds, int cols, std::vector<Column>& outCols) {
-    outCols.assign(cols, Column{});
+    outCols.assign((size_t)cols, Column{});
     const int n = a.histCount();
-    const float per = seconds * a.entriesPerSecond() / cols;
+    const float per = seconds * a.entriesPerSecond() / (float)cols;
     const int visible = (int)(seconds * a.entriesPerSecond());
     for (int c = 0; c < cols; ++c) {
-        const int i0 = n - visible + (int)(c * per), i1 = n - visible + (int)((c + 1) * per);
-        Column& col = outCols[c];
+        const int i0 = n - visible + (int)((float)c * per), i1 = n - visible + (int)((float)(c + 1) * per);
+        Column& col = outCols[(size_t)c];
         bool anyOpen = false;
         for (int i = std::max(0, i0); i < std::min(n, std::max(i1, i0 + 1)); ++i) {
             const HistoryEntry& h = a.histAt(i);
@@ -62,6 +100,7 @@ void aggregate(const App& a, float seconds, int cols, std::vector<Column>& outCo
             col.gain = col.valid ? std::min(col.gain, h.gateGainDb) : h.gateGainDb;
             col.compIn = std::max(col.compIn, h.compInDb);
             col.gr = std::min(col.gr, h.compGrDb);
+            col.boost = std::max(col.boost, h.compGrDb);
             anyOpen |= (h.flags & 1) != 0;
             col.valid = true;
         }
@@ -76,14 +115,46 @@ float recentMax(const App& a, float seconds, float HistoryEntry::*field) {
     return m;
 }
 
-void header(const char* title, const char* hint) {
-    ImGui::PushFont(fontBold());
-    ImGui::TextUnformatted(title);
-    ImGui::PopFont();
-    if (hint) {
-        ImGui::SameLine();
-        Caption(hint);
+// Live waveform (min/max per pixel column) of one of the scope rings.
+void drawScope(ImDrawList* dl, const ImRect& r, const LatestRing<float, kScopeSize>& ring, ImU32 color, float fs) {
+    static std::vector<float> buf(kScopeSize);
+    const float s = S();
+    PlotFrame(dl, r);
+    dl->PushClipRect(r.Min, r.Max, true);
+    const float cy = std::floor(r.GetCenter().y) + 0.5f, half = r.GetHeight() * 0.5f - 6 * s;
+    ImGui::PushFont(fontTiny());
+    // Square-root amplitude scale: quiet speech stays visible. 0 dBFS = edge, -12 dB = half way, -24 dB = a quarter.
+    auto warp = [](float v) { return v < 0.0f ? -std::sqrt(std::min(1.0f, -v)) : std::sqrt(std::min(1.0f, v)); };
+    for (float lv : {1.0f, 0.5f, 0.25f, -0.25f, -0.5f, -1.0f}) {
+        const float y = std::floor(cy - lv * half) + 0.5f;
+        dl->AddLine(ImVec2(r.Min.x, y), ImVec2(r.Max.x, y), col::grid);
     }
+    dl->AddText(ImVec2(r.Min.x + 5 * s, cy - half + 1 * s), col::textDim, "0 dBFS");
+    dl->AddText(ImVec2(r.Min.x + 5 * s, cy - half * 0.5f + 1 * s), col::textDim, "-12");
+    dl->AddText(ImVec2(r.Min.x + 5 * s, cy - half * 0.25f + 1 * s), col::textDim, "-24");
+    {
+        char span[32];
+        std::snprintf(span, sizeof(span), "last %.0f ms", (float)kScopeSize / fs * 1000.0f);
+        dl->AddText(ImVec2(r.Max.x - ImGui::CalcTextSize(span).x - 6 * s, r.Max.y - 16 * s), col::textDim, span);
+    }
+    ImGui::PopFont();
+    dl->AddLine(ImVec2(r.Min.x, cy), ImVec2(r.Max.x, cy), col::gridStrong);
+    const uint32_t n = kScopeSize;
+    ring.latest(buf.data(), n);
+    const int cols = std::max(1, (int)r.GetWidth());
+    const float per = (float)n / (float)cols;
+    for (int c = 0; c < cols; ++c) {
+        const uint32_t i0 = (uint32_t)((float)c * per), i1 = std::min(n, std::max((uint32_t)((float)(c + 1) * per), i0 + 1));
+        float mn = 1e9f, mx = -1e9f;
+        for (uint32_t i = i0; i < i1; ++i) {
+            mn = std::min(mn, buf[i]);
+            mx = std::max(mx, buf[i]);
+        }
+        const float x = r.Min.x + (float)c + 0.5f;
+        dl->AddLine(ImVec2(x, cy - warp(mx) * half - 0.5f), ImVec2(x, cy - warp(mn) * half + 0.5f), color);
+    }
+    dl->PopClipRect();
+    PlotFrameBorder(dl, r);
 }
 
 } // namespace
@@ -93,85 +164,259 @@ void header(const char* title, const char* hint) {
 void inputView(App& a) {
     const float s = S();
     auto& in = a.p.input;
-    header("INPUT", "Pick the channel your mic is on. Most single-input USB interfaces report stereo with the mic on the left only.");
-    ImGui::Spacing();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImRect area = contentArea();
+    const float gap = gapPx();
+    const float topH = std::floor(200 * s);
+    const float trimW = std::floor(250 * s);
+    bool ch = false;
 
-    const char* chNames[2] = {"L  (Input 1)", "R  (Input 2)"};
-    for (int c = 0; c < 2; ++c) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(chNames[c]);
-        ImGui::SameLine(110 * s);
-        HMeter(a.rawDb[c], a.rawHold[c], ImVec2(ImGui::GetContentRegionAvail().x - 90 * s, 18 * s));
-        ImGui::SameLine();
-        ImGui::Text("%6.1f dB", a.rawHold[c]);
+    // ---- channels
+    const ImRect chR(area.Min, ImVec2(area.Max.x - trimW - gap, area.Min.y + topH));
+    const ImRect c = Panel(dl, chR, "CHANNELS FROM YOUR DEVICE");
+    const char* chNames[2] = {"L   Input 1", "R   Input 2"};
+    const float labelW = 86 * s, readW = 78 * s, rowH = 44 * s;
+    for (int i = 0; i < 2; ++i) {
+        const float y = c.Min.y + 4 * s + (float)i * rowH;
+        const bool used = in.channelMode == 2 || in.channelMode == i;
+        ImGui::PushFont(fontBold());
+        dl->AddText(ImVec2(c.Min.x + 4 * s, y + 3 * s), used ? col::text : col::textFaint, chNames[i]);
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y));
+        HMeter(a.rawDb[i], a.rawHold[i], ImVec2(c.GetWidth() - labelW - readW - 4 * s, 38 * s), true);
+        char b[24];
+        if (a.rawHold[i] > -99.0f) std::snprintf(b, sizeof(b), "%.1f dB", a.rawHold[i]);
+        else std::snprintf(b, sizeof(b), "-inf dB");
+        const ImVec2 ts = ImGui::CalcTextSize(b);
+        dl->AddText(ImVec2(c.Max.x - ts.x - 2 * s, y + 3 * s), used ? col::text : col::textDim, b);
     }
-    ImGui::Spacing();
-
+    const float selY = c.Min.y + 2 * rowH + 14 * s;
+    ImGui::PushFont(fontSmallBold());
+    dl->AddText(ImVec2(c.Min.x + 4 * s, selY + (ImGui::GetFrameHeight() - ImGui::GetFontSize()) * 0.5f + 1 * s), col::textDim, "USE");
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, selY));
+    int mode = in.channelMode;
+    const char* modes[] = {"Left only", "Right only", "Left + Right"};
+    if (Segmented("mode", &mode, modes, 3, 330 * s)) {
+        in.channelMode = mode;
+        ch = true;
+    }
+    Tip("Which device channel carries your mic. Most single-input USB interfaces report stereo with the mic on the left only.");
     // Auto-detect hint
     const float l = a.rawEnergy[0], r = a.rawEnergy[1];
     if (l > 1e-4f || r > 1e-4f) {
         const int suggested = l > r * 4.0f ? 0 : r > l * 4.0f ? 1 : 2;
         if (suggested != in.channelMode) {
-            ImGui::TextColored(toVec4(col::warm), "Signal looks like it's on %s.",
-                               suggested == 0 ? "the left channel only" : suggested == 1 ? "the right channel only" : "both channels");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Use that")) {
+            const float hx = c.Min.x + labelW + 330 * s + 16 * s;
+            DrawIcon(dl, Icon::Warning, ImVec2(hx + 8 * s, selY + ImGui::GetFrameHeight() * 0.5f), 16 * s, col::warm);
+            char msg[96];
+            std::snprintf(msg, sizeof(msg), "Signal is on %s.", suggested == 0 ? "the left channel only" : suggested == 1 ? "the right channel only" : "both channels");
+            dl->AddText(ImVec2(hx + 22 * s, selY + (ImGui::GetFrameHeight() - ImGui::GetFontSize()) * 0.5f), col::warm, msg);
+            ImGui::SetCursorScreenPos(ImVec2(hx + 30 * s + ImGui::CalcTextSize(msg).x, selY));
+            if (TextButton("Use that", Icon::Check, "Switch to the channel that actually carries signal.")) {
                 in.channelMode = suggested;
-                a.commit();
+                ch = true;
             }
         }
     }
-    ImGui::Spacing();
-    Caption("CHANNEL");
-    int mode = in.channelMode;
-    const char* modes[] = {"Mono from L", "Mono from R", "Mono L + R"};
-    if (Segmented("mode", &mode, modes, 3, 420 * s)) {
-        in.channelMode = mode;
-        a.commit();
+
+    // ---- trim
+    const ImRect trR(ImVec2(chR.Max.x + gap, area.Min.y), ImVec2(area.Max.x, area.Min.y + topH));
+    const ImRect t = Panel(dl, trR, "TRIM");
+    {
+        KnobStyle ks;
+        ks.diameter = 64.0f;
+        ks.width = 110.0f;
+        ks.tip = "Level into the chain. Aim for loud speech peaking around -12 dB on the IN meter.";
+        const ImVec2 ksz = KnobSize(ks);
+        ImGui::SetCursorScreenPos(ImVec2(t.Min.x + 2 * s, t.Min.y + std::floor((t.GetHeight() - ksz.y) * 0.5f)));
+        ch |= Knob("gain", "GAIN", &in.gainDb, -24, 24, 0, Unit::DbSigned, Scale::Linear, ks);
+        ImGui::SetCursorScreenPos(ImVec2(t.Min.x + ksz.x + 8 * s, t.GetCenter().y - ImGui::GetFrameHeight() * 0.5f));
+        ch |= Toggle("Invert", &in.invertPolarity, "Flips the waveform's polarity. Only matters when this mic is mixed with another source.",
+                     t.Max.x - (t.Min.x + ksz.x + 8 * s) - 2 * s);
     }
-    ImGui::Spacing();
-    bool ch = false;
-    ch |= Knob("gain", "GAIN", &in.gainDb, -24, 24, 0, "%+.1f dB");
-    ImGui::SameLine(0, 20 * s);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 18 * s));
-    ch |= PillToggle("Invert polarity", &in.invertPolarity);
-    ImGui::EndGroup();
+
+    // ---- scope
+    const ImRect scR(ImVec2(area.Min.x, area.Min.y + topH + gap), area.Max);
+    const ImRect sc = Panel(dl, scR, "WAVEFORM  ·  AFTER THE INPUT STAGE (WHAT THE CHAIN RECEIVES)");
+    drawScope(dl, sc, a.shared().preScope, accent(220), a.sampleRate());
+
     if (ch) a.commit();
 }
 
 // =================================================================== DENOISE
 
 void denoiseView(App& a) {
+    const float s = S();
     auto& d = a.p.denoise;
     auto& tel = a.shared().tel;
-    header("DENOISE", "Learns your room's background noise, then gently turns down bands where only noise is present.");
-    ImGui::Spacing();
-    static uint32_t pending = 0;
-    const uint32_t done = tel.learnDone.load(std::memory_order_acquire);
-    if (pending && done == pending) {   // copy the learned profile into params
-        for (int b = 0; b < kDenoiseBands; ++b) d.floorDb[b] = tel.learnedFloorDb[b].load();
-        d.learned = 1;
-        d.enabled = 1;
-        pending = 0;
-        a.commit();
-    }
-    if (pending) {
-        ImGui::Text("Learning... stay quiet  %.0f%%", tel.learnProgress.load() * 100.0f);
-    } else if (ImGui::Button(d.learned ? "Re-learn noise (4 s, stay quiet)" : "Learn noise (4 s, stay quiet)")) {
-        pending = a.shared().learnRequest.fetch_add(1) + 1;
-    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImRect area = contentArea();
+    const float gap = gapPx(), ctrlH = ctrlRowH();
+    const ImU32 ac = accent();
     bool ch = false;
-    ch |= Knob("red", "REDUCTION", &d.reductionDb, 0, 24, 10, "%.1f dB");
-    ImGui::SameLine();
-    ch |= Knob("margin", "MARGIN", &d.marginDb, 1, 20, 6, "%.1f dB");
-    ImGui::SameLine();
-    ch |= Knob("att", "ATTACK", &d.attackMs, 0.5f, 50, 4, "%.1f ms", Scale::Log);
-    ImGui::SameLine();
-    ch |= Knob("rel", "RELEASE", &d.releaseMs, 10, 1000, 120, "%.0f ms", Scale::Log);
-    for (int b = 0; b < kDenoiseBands; ++b)
-        ImGui::Text("%6.0f Hz  level %6.1f dB  floor %6.1f dB  gain %5.1f dB", kDenoiseBandHz[b], tel.denoiseBandDb[b].load(),
-                    d.floorDb[b], tel.denoiseGainDb[b].load());
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
+    const float learnW = std::floor(286 * s);
+
+    // ---- profile display
+    const ImRect prR(top.Min, ImVec2(top.Max.x - learnW - gap, top.Max.y));
+    const ImRect r = Panel(dl, prR, "NOISE PROFILE  ·  10 BANDS");
+    PlotFrame(dl, r);
+    dl->PushClipRect(r.Min, r.Max, true);
+    const FreqAxis fx{r.Min.x, r.Max.x, 40.0f, 22000.0f};
+    const float grH = std::floor(r.GetHeight() * 0.24f);   // top strip: reduction per band
+    const DbAxis ax{r.Min.y + grH + 14 * s, r.Max.y - 18 * s, -100.0f, -10.0f};
+    dbGrid(dl, ImRect(ImVec2(r.Min.x, ax.y0), r.Max), ax, 20.0f, true);
+    const float grTop = r.Min.y + 16 * s, grBot = r.Min.y + grH;
+    dl->AddLine(ImVec2(r.Min.x, grBot + 6 * s), ImVec2(r.Max.x, grBot + 6 * s), IM_COL32(255, 255, 255, 30));
+    const bool active = d.enabled && d.learned;
+    float prevX = 0, prevFloorY = 0;
+    ImGui::PushFont(fontTiny());
+    for (int b = 0; b < kDenoiseBands; ++b) {
+        const float fc = kDenoiseBandHz[b];
+        const float fLo = b ? std::sqrt(fc * kDenoiseBandHz[b - 1]) : fc * fc / std::sqrt(fc * kDenoiseBandHz[1]);
+        const float fHi = b < kDenoiseBands - 1 ? std::sqrt(fc * kDenoiseBandHz[b + 1]) : fc * fc / std::sqrt(fc * kDenoiseBandHz[b - 1]);
+        const float x0 = std::floor(fx.toX(fLo)) + 3 * s, x1 = std::floor(fx.toX(fHi)) - 3 * s, xc = (x0 + x1) * 0.5f;
+        const float level = tel.denoiseBandDb[b].load(std::memory_order_relaxed);
+        const float gain = active ? tel.denoiseGainDb[b].load(std::memory_order_relaxed) : 0.0f;
+        // column background
+        dl->AddRectFilled(ImVec2(x0, ax.y0), ImVec2(x1, ax.y1), IM_COL32(255, 255, 255, 6), 2 * s);
+        // live level
+        if (level > ax.dbMin && (active || a.learning()))
+            GradRect(dl, ImVec2(x0, ax.toY(std::min(level, ax.dbMax))), ImVec2(x1, ax.y1), IM_COL32(170, 182, 204, 120), IM_COL32(120, 132, 154, 50));
+        if (d.learned) {
+            const float fy = std::floor(ax.toY(std::clamp(d.floorDb[b], ax.dbMin, ax.dbMax))) + 0.5f;
+            const float my = std::floor(ax.toY(std::clamp(d.floorDb[b] + d.marginDb, ax.dbMin, ax.dbMax))) + 0.5f;
+            dl->AddRectFilled(ImVec2(x0, fy), ImVec2(x1, ax.y1), withAlpha(ac, 34));                       // noise
+            dl->AddRectFilled(ImVec2(x0, my), ImVec2(x1, fy), withAlpha(ac, 14));                          // margin
+            DashedHLine(dl, x0, x1, my, withAlpha(ac, 150), 1.0f * s);
+            dl->AddLine(ImVec2(x0, fy), ImVec2(x1, fy), ac, 2.0f * s);
+            if (b) dl->AddLine(ImVec2(prevX, prevFloorY), ImVec2(x0, fy), withAlpha(ac, 110), 1.0f * s);
+            prevX = x1;
+            prevFloorY = fy;
+        }
+        // reduction, hanging from the top
+        const float gh = std::clamp(-gain / 24.0f, 0.0f, 1.0f) * (grBot - grTop);
+        dl->AddRectFilled(ImVec2(x0, grTop), ImVec2(x1, grBot), IM_COL32(255, 255, 255, 6), 2 * s);
+        if (gh > 0.5f) GradRect(dl, ImVec2(x0, grTop), ImVec2(x1, grTop + gh), IM_COL32(255, 176, 96, 255), IM_COL32(230, 120, 50, 255));
+        char t[16];
+        if (gain < -0.05f) {
+            std::snprintf(t, sizeof(t), "%.1f", gain);
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(ImVec2(std::floor(xc - ts.x * 0.5f), std::min(grTop + gh + 2 * s, grBot - ts.y)), col::warm, t);
+        }
+        // band label
+        if (fc >= 1000.0f) std::snprintf(t, sizeof(t), fc >= 10000.0f || std::fmod(fc, 1000.0f) < 1.0f ? "%.0fk" : "%.1fk", fc / 1000.0f);
+        else std::snprintf(t, sizeof(t), "%.0f", fc);
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(std::floor(xc - ts.x * 0.5f), r.Max.y - 15 * s), col::textDim, t);
+    }
+    dl->AddText(ImVec2(r.Min.x + 6 * s, r.Min.y + 3 * s), col::warm, "REDUCTION PER BAND (dB)");
+    dl->AddText(ImVec2(r.Max.x - ImGui::CalcTextSize("Hz").x - 6 * s, r.Max.y - 15 * s), col::textFaint, "Hz");
+    ImGui::PopFont();
+    if (!d.learned && !a.learning()) {
+        ImGui::PushFont(fontBold());
+        const char* m1 = "No noise profile yet";
+        const ImVec2 ts = ImGui::CalcTextSize(m1);
+        const ImVec2 c(r.GetCenter().x, (ax.y0 + ax.y1) * 0.5f);
+        dl->AddText(ImVec2(std::floor(c.x - ts.x * 0.5f), c.y - ts.y - 2 * s), col::text, m1);
+        ImGui::PopFont();
+        const char* m2 = "Stay quiet and click \"Learn noise\" on the right. Until then this module does nothing.";
+        const ImVec2 t2 = ImGui::CalcTextSize(m2);
+        dl->AddText(ImVec2(std::floor(c.x - t2.x * 0.5f), c.y + 4 * s), col::textDim, m2);
+    }
+    dl->PopClipRect();
+    PlotFrameBorder(dl, r);
+    {
+        float lx = prR.Max.x;
+        PanelLegend(dl, prR, lx, withAlpha(ac, 120), "floor + margin (dashed)");
+        PanelLegend(dl, prR, lx, ac, "learned noise floor");
+        PanelLegend(dl, prR, lx, IM_COL32(170, 182, 204, 170), "live level");
+    }
+
+    // ---- learn
+    const ImRect lR(ImVec2(prR.Max.x + gap, top.Min.y), top.Max);
+    const ImRect lc = Panel(dl, lR, "LEARN YOUR ROOM");
+    {
+        float y = lc.Min.y + 4 * s;
+        const float w = lc.GetWidth();
+        const float bh = std::floor(44 * s);
+        ImGui::SetCursorScreenPos(ImVec2(lc.Min.x, y));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8 * s, (bh - ImGui::GetFontSize()) * 0.5f));
+        ImGui::PushFont(fontBold());
+        if (a.learning()) {
+            // progress bar in place of the button
+            const float pr = std::clamp(a.learnProgress(), 0.0f, 1.0f);
+            const ImRect br(ImVec2(lc.Min.x, y), ImVec2(lc.Min.x + w, y + bh));
+            PlotFrame(dl, br);
+            GradRect(dl, ImVec2(br.Min.x + 2 * s, br.Min.y + 2 * s), ImVec2(br.Min.x + 2 * s + (br.GetWidth() - 4 * s) * pr, br.Max.y - 2 * s),
+                     mixCol(ac, col::white, 0.15f), mixCol(ac, col::bg, 0.35f), 3 * s);
+            PlotFrameBorder(dl, br);
+            char t[48];
+            std::snprintf(t, sizeof(t), "Listening...  %.0f %%", pr * 100.0f);
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(ImVec2(std::floor(br.GetCenter().x - ts.x * 0.5f), std::floor(br.GetCenter().y - ts.y * 0.5f)), col::white, t);
+            ImGui::Dummy(br.GetSize());
+        } else if (TextButton(d.learned ? "Learn noise again" : "Learn noise", Icon::Learn,
+                              "Measures 4 seconds of your room's background noise. Stay quiet while it runs.", w, true)) {
+            a.startLearn();
+        }
+        ImGui::PopFont();
+        ImGui::PopStyleVar();
+        y += bh + 10 * s;
+
+        // status line with LED
+        const ImU32 led = a.learning() ? col::warm : d.learned ? col::open : col::textFaint;
+        dl->AddCircleFilled(ImVec2(lc.Min.x + 7 * s, y + 9 * s), 6.5f * s, withAlpha(led, 45), 16);
+        dl->AddCircleFilled(ImVec2(lc.Min.x + 7 * s, y + 9 * s), 3.8f * s, led, 12);
+        dl->AddText(ImVec2(lc.Min.x + 20 * s, y), a.learning() ? col::warm : col::text,
+                    a.learning() ? "Stay quiet: measuring the room" : d.learned ? "Profile learned" : "No profile yet");
+        y += 26 * s;
+        panelText(ImRect(ImVec2(lc.Min.x, y), ImVec2(lc.Max.x, lc.Max.y - (d.learned ? 34 * s : 0))),
+                  "1. Leave fans, PC and anything else that's normally on running.\n"
+                  "2. Don't talk, type or move for 4 seconds.\n"
+                  "3. Click the button. Denoise switches on by itself when it's done.\n\n"
+                  "Learn again whenever your room or mic gain changes.");
+        if (d.learned && !a.learning()) {
+            ImGui::SetCursorScreenPos(ImVec2(lc.Min.x, lc.Max.y - ImGui::GetFrameHeight()));
+            if (TextButton("Forget profile", Icon::Reset, "Deletes the learned noise floor. Denoise does nothing until you learn again. Can be undone.", w))
+                a.clearLearnedProfile();
+        }
+    }
+
+    // ---- controls
+    const float by = top.Max.y + gap;
+    float bx = area.Min.x;
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(2), area.Max.y));
+        const ImRect c = Panel(dl, pr, "AMOUNT");
+        KnobRow row(c, 2);
+        row.place();
+        ch |= Knob("red", "REDUCTION", &d.reductionDb, 0, 24, 10, Unit::Db, Scale::Linear,
+                   row.style("How far a band is turned down when only noise is in it. 6-12 dB sounds natural; more can sound hollow."));
+        row.place();
+        ch |= Knob("margin", "MARGIN", &d.marginDb, 1, 20, 6, Unit::Db, Scale::Linear,
+                   row.style("How far above the learned floor a band must rise before it's left completely alone. Raise it if noise 'breathes' behind your voice."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(2), area.Max.y));
+        const ImRect c = Panel(dl, pr, "TIMING");
+        KnobRow row(c, 2);
+        row.place();
+        ch |= Knob("att", "ATTACK", &d.attackMs, 0.5f, 50, 4, Unit::Ms, Scale::Log, row.style("How fast a band opens when your voice appears in it."));
+        row.place();
+        ch |= Knob("rel", "RELEASE", &d.releaseMs, 10, 1000, 120, Unit::Ms, Scale::Log, row.style("How fast a band settles back down after your voice leaves it."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), area.Max);
+        const ImRect c = Panel(dl, pr, "HOW IT WORKS");
+        panelText(c, "The spectrum is split into 10 bands. Each band is compared with the noise floor learned from your room. "
+                     "A band sitting at its floor contains only noise right now and is turned down by up to REDUCTION. "
+                     "A band where your voice is at least MARGIN above the floor is left alone.\n\n"
+                     "Zero added latency. It reduces steady noise (fans, hiss, hum); use the Gate for silence between phrases.");
+    }
     if (ch) a.commit();
 }
 
@@ -181,45 +426,51 @@ void gateView(App& a) {
     const float s = S();
     auto& g = a.p.gate;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    header("NOISE GATE", "Drag the OPEN / CLOSE lines. The gate opens above OPEN and closes below CLOSE (after Hold).");
+    const ImRect area = contentArea();
+    const float gap = gapPx(), ctrlH = ctrlRowH();
+    const ImU32 ac = accent();
+    bool ch = false;
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
+    const float detW = std::floor(96 * s);
 
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float meterW = 86 * s;
-    const float plotH = std::max(120.0f * s, avail.y - knobRowH() - 14 * s);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImRect r(p0, ImVec2(p0.x + avail.x - meterW - 10 * s, p0.y + plotH));
+    // ---- activity plot
+    const ImRect actR(top.Min, ImVec2(top.Max.x - detW - gap, top.Max.y));
+    const ImRect r = Panel(dl, actR, "GATE ACTIVITY  ·  LAST 6 SECONDS");
+    ImGui::SetCursorScreenPos(r.Min);
     ImGui::InvisibleButton("##gateplot", r.GetSize());
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-    const DbAxis ax{r.Min.y + 4 * s, r.Max.y - 4 * s, -90.0f, 0.0f};
+    const DbAxis ax{r.Min.y + 6 * s, r.Max.y - 6 * s, -90.0f, 0.0f};
 
-    plotFrame(dl, r);
+    PlotFrame(dl, r);
     dl->PushClipRect(r.Min, r.Max, true);
     const int cols = std::max(1, (int)(r.GetWidth() / 2));
     static std::vector<Column> cs;
     aggregate(a, 6.0f, cols, cs);
-    const float cw = r.GetWidth() / cols;
+    const float cw = r.GetWidth() / (float)cols;
     // closed regions
     for (int c = 0; c < cols; ++c)
-        if (cs[c].valid && !cs[c].open)
-            dl->AddRectFilled(ImVec2(r.Min.x + c * cw, r.Min.y), ImVec2(r.Min.x + (c + 1) * cw + 1, r.Max.y), IM_COL32(235, 75, 85, 26));
+        if (cs[(size_t)c].valid && !cs[(size_t)c].open)
+            dl->AddRectFilled(ImVec2(r.Min.x + (float)c * cw, r.Min.y), ImVec2(r.Min.x + (float)(c + 1) * cw + 1, r.Max.y), IM_COL32(238, 82, 92, 24));
     dbGrid(dl, r, ax, 12.0f, true);
     // input (what the gate hears) as a filled area
     for (int c = 0; c < cols; ++c)
-        if (cs[c].valid)
-            dl->AddRectFilled(ImVec2(r.Min.x + c * cw, ax.toY(cs[c].det)), ImVec2(r.Min.x + (c + 1) * cw + 0.5f, r.Max.y),
-                              IM_COL32(150, 165, 185, 70));
+        if (cs[(size_t)c].valid)
+            dl->AddRectFilled(ImVec2(r.Min.x + (float)c * cw, ax.toY(cs[(size_t)c].det)), ImVec2(r.Min.x + (float)(c + 1) * cw + 0.5f, r.Max.y),
+                              IM_COL32(150, 165, 188, 72));
     // output level + gate gain lines
-    std::vector<ImVec2> outPts, gainPts;
+    static std::vector<ImVec2> outPts, gainPts;
+    outPts.clear();
+    gainPts.clear();
     for (int c = 0; c < cols; ++c) {
-        if (!cs[c].valid) continue;
-        const float x = r.Min.x + (c + 0.5f) * cw;
-        outPts.emplace_back(x, ax.toY(cs[c].out));
-        gainPts.emplace_back(x, ax.toY(cs[c].gain));
+        if (!cs[(size_t)c].valid) continue;
+        const float x = r.Min.x + ((float)c + 0.5f) * cw;
+        outPts.emplace_back(x, ax.toY(cs[(size_t)c].out));
+        gainPts.emplace_back(x, ax.toY(cs[(size_t)c].gain));
     }
-    if (outPts.size() > 1) dl->AddPolyline(outPts.data(), (int)outPts.size(), IM_COL32(240, 244, 250, 200), 0, 1.4f * s);
-    if (gainPts.size() > 1) dl->AddPolyline(gainPts.data(), (int)gainPts.size(), IM_COL32(80, 220, 120, 170), 0, 1.4f * s);
+    if (outPts.size() > 1) dl->AddPolyline(outPts.data(), (int)outPts.size(), IM_COL32(242, 245, 250, 210), 0, 1.4f * s);
+    if (gainPts.size() > 1) dl->AddPolyline(gainPts.data(), (int)gainPts.size(), IM_COL32(88, 222, 128, 180), 0, 1.4f * s);
 
-    // threshold lines
+    // threshold lines (draggable)
     const float yOpen = ax.toY(g.thresholdDb), yClose = ax.toY(g.thresholdDb - g.hysteresisDb);
     static int drag = 0;
     const ImVec2 m = ImGui::GetIO().MousePos;
@@ -231,83 +482,132 @@ void gateView(App& a) {
     if (drag && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
         const float db = std::clamp(ax.toDb(m.y), -90.0f, 0.0f);
         if (drag == 1) g.thresholdDb = db;
-        else g.hysteresisDb = std::clamp(g.thresholdDb - db, 0.0f, 30.0f);
-        a.commit();
+        else g.hysteresisDb = std::clamp(g.thresholdDb - db, 0.0f, 24.0f);
+        ch = true;
     }
     const bool hiOpen = near == 1 || drag == 1, hiClose = near == 2 || drag == 2;
-    dl->AddLine(ImVec2(r.Min.x, yOpen), ImVec2(r.Max.x, yOpen), col::accent, (hiOpen ? 3.0f : 2.0f) * s);
-    dashedHLine(dl, r.Min.x, r.Max.x, yClose, IM_COL32(56, 214, 196, 170), (hiClose ? 2.5f : 1.5f) * s);
+    dl->AddRectFilled(ImVec2(r.Min.x, yOpen), ImVec2(r.Max.x, yClose), withAlpha(ac, 14));
+    dl->AddLine(ImVec2(r.Min.x, yOpen), ImVec2(r.Max.x, yOpen), ac, (hiOpen ? 3.0f : 2.0f) * s);
+    DashedHLine(dl, r.Min.x, r.Max.x, yClose, withAlpha(ac, 180), (hiClose ? 2.5f : 1.5f) * s);
+    // grips at the right edge
+    for (int k = 0; k < 2; ++k) {
+        const float y = k == 0 ? yOpen : yClose;
+        const bool hi = k == 0 ? hiOpen : hiClose;
+        const ImRect gr(ImVec2(r.Max.x - 16 * s, y - 7 * s), ImVec2(r.Max.x - 4 * s, y + 7 * s));
+        dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : ac, 3 * s);
+        for (float o : {-2.5f, 0.0f, 2.5f}) dl->AddLine(ImVec2(gr.Min.x + 3 * s, y + o * s), ImVec2(gr.Max.x - 3 * s, y + o * s), IM_COL32(10, 12, 16, 200));
+    }
     char b[64];
-    ImGui::PushFont(fontSmall());
+    ImGui::PushFont(fontSmallBold());
     std::snprintf(b, sizeof(b), "OPEN  %.1f dB", g.thresholdDb);
     ImVec2 ts = ImGui::CalcTextSize(b);
-    dl->AddText(ImVec2(r.Max.x - ts.x - 8 * s, yOpen - ts.y - 2 * s), col::accent, b);
+    // dark chip behind each label so the traces passing underneath never cut through the text
+    auto chip = [&](ImVec2 tp, ImU32 colr) {
+        dl->AddRectFilled(ImVec2(tp.x - 4 * s, tp.y), ImVec2(tp.x + ts.x + 4 * s, tp.y + ts.y + 1 * s), IM_COL32(10, 12, 16, 215), 3 * s);
+        dl->AddText(tp, colr, b);
+    };
+    chip(ImVec2(std::floor(r.Max.x - ts.x - 24 * s), std::floor(yOpen - ts.y - 4 * s)), ac);
     std::snprintf(b, sizeof(b), "CLOSE  %.1f dB", g.thresholdDb - g.hysteresisDb);
     ts = ImGui::CalcTextSize(b);
-    dl->AddText(ImVec2(r.Max.x - ts.x - 8 * s, yClose + 2 * s), IM_COL32(56, 214, 196, 200), b);
-    // legend
-    float lx = r.Min.x + 40 * s;
-    const float ly = r.Min.y + 6 * s;
-    auto legend = [&](ImU32 c, const char* t) {
-        dl->AddRectFilled(ImVec2(lx, ly + 4 * s), ImVec2(lx + 10 * s, ly + 10 * s), c);
-        dl->AddText(ImVec2(lx + 14 * s, ly), col::textDim, t);
-        lx += ImGui::CalcTextSize(t).x + 30 * s;
-    };
-    legend(IM_COL32(150, 165, 185, 160), "mic level (gate detector)");
-    legend(IM_COL32(240, 244, 250, 200), "output");
-    legend(IM_COL32(80, 220, 120, 200), "gate gain");
-    legend(IM_COL32(235, 75, 85, 90), "closed");
+    chip(ImVec2(std::floor(r.Max.x - ts.x - 24 * s), std::floor(yClose + 4 * s)), withAlpha(ac, 230));
     ImGui::PopFont();
     dl->PopClipRect();
-
-    // detector meter + state
-    ImGui::SameLine(0, 10 * s);
-    ImGui::BeginGroup();
-    const HistoryEntry last = a.histCount() ? a.histAt(a.histCount() - 1) : HistoryEntry{};
-    static float det = -120, detHold = -120, holdT = 0;
-    const float recent = recentMax(a, 0.05f, &HistoryEntry::gateDetDb);
-    det = recent > det ? recent : std::max(recent, det - 0.5f);
-    holdT += ImGui::GetIO().DeltaTime;
-    if (recent >= detHold || holdT > 1.5f) { detHold = recent; holdT = 0; }
-    const bool open = (last.flags & 1) != 0;
-    ImGui::PushFont(fontBold());
-    ImGui::TextColored(toVec4(open ? col::open : col::closed), open ? " OPEN" : " CLOSED");
-    ImGui::PopFont();
-    VMeter("DETECTOR", det, detHold, ImVec2(meterW - 8 * s, plotH - ImGui::GetTextLineHeightWithSpacing()), g.thresholdDb);
-    ImGui::EndGroup();
-
-    // knobs
-    ImGui::Spacing();
-    bool ch = false;
-    ch |= Knob("thr", "THRESHOLD", &g.thresholdDb, -90, 0, -48, "%.1f dB");
-    ImGui::SameLine();
-    ch |= Knob("hys", "HYSTERESIS", &g.hysteresisDb, 0, 24, 6, "%.1f dB");
-    ImGui::SameLine();
-    ch |= Knob("att", "ATTACK", &g.attackMs, 0.1f, 50, 1, "%.1f ms", Scale::Log);
-    ImGui::SameLine();
-    ch |= Knob("hold", "HOLD", &g.holdMs, 0, 500, 80, "%.0f ms");
-    ImGui::SameLine();
-    ch |= Knob("rel", "RELEASE", &g.releaseMs, 5, 2000, 150, "%.0f ms", Scale::Log);
-    ImGui::SameLine();
-    ch |= Knob("range", "RANGE", &g.rangeDb, -90, 0, -70, "%.0f dB");
-    ImGui::SameLine(0, 18 * s);
-    ImGui::BeginGroup();
-    ch |= PillToggle("Sidechain HPF", &g.sidechainHpEnabled);
-    ImGui::SetNextItemWidth(120 * s);
-    float hp = g.sidechainHpHz;
-    if (ImGui::SliderFloat("##schp", &hp, 20, 1000, "%.0f Hz", ImGuiSliderFlags_Logarithmic)) {
-        g.sidechainHpHz = hp;
-        ch = true;
+    {
+        float lx = actR.Max.x;
+        PanelLegend(dl, actR, lx, IM_COL32(238, 82, 92, 130), "gate closed");
+        PanelLegend(dl, actR, lx, IM_COL32(88, 222, 128, 220), "gate gain");
+        PanelLegend(dl, actR, lx, IM_COL32(242, 245, 250, 230), "output level");
+        PanelLegend(dl, actR, lx, IM_COL32(150, 165, 188, 190), "mic level (what the gate hears)");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The gate ignores rumble and desk thumps below this frequency.");
-    if (ImGui::Button("Set from noise floor")) {
-        const float noise = recentMax(a, 2.0f, &HistoryEntry::gateDetDb);
-        g.thresholdDb = std::clamp(noise + 6.0f, -80.0f, -10.0f);
-        ch = true;
+    PlotFrameBorder(dl, r);
+    if (hov && !drag && !near && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("Drag the OPEN (solid) or CLOSE (dashed) line.\nThe gate opens when your level rises above OPEN\nand closes once it stays below CLOSE for the hold time.");
+
+    // ---- detector meter + state
+    const ImRect detR(ImVec2(actR.Max.x + gap, top.Min.y), top.Max);
+    const ImRect dc = Panel(dl, detR, "DETECTOR");
+    {
+        const HistoryEntry last = a.histCount() ? a.histAt(a.histCount() - 1) : HistoryEntry{};
+        static float det = -120, detHold = -120, holdT = 0;
+        const float recent = recentMax(a, 0.05f, &HistoryEntry::gateDetDb);
+        det = recent > det ? recent : std::max(recent, det - 0.5f);
+        holdT += ImGui::GetIO().DeltaTime;
+        if (recent >= detHold || holdT > 1.5f) {
+            detHold = recent;
+            holdT = 0;
+        }
+        const bool open = (last.flags & 1) != 0;
+        const ImU32 lc = open ? col::open : col::closed;
+        const ImRect lamp(dc.Min, ImVec2(dc.Max.x, dc.Min.y + 26 * s));
+        dl->AddRectFilled(lamp.Min, lamp.Max, withAlpha(lc, 46), 4 * s);
+        dl->AddRect(lamp.Min, lamp.Max, withAlpha(lc, 200), 4 * s);
+        ImGui::PushFont(fontBold());
+        const char* t = open ? "OPEN" : "CLOSED";
+        const ImVec2 sz = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(std::floor(lamp.GetCenter().x - sz.x * 0.5f), std::floor(lamp.GetCenter().y - sz.y * 0.5f)), lc, t);
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(dc.Min.x + 4 * s, lamp.Max.y + 8 * s));
+        VMeter("LEVEL", det, detHold, ImVec2(dc.GetWidth() - 8 * s, dc.Max.y - lamp.Max.y - 8 * s), g.thresholdDb);
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Stay quiet for 2 seconds, then click: sets OPEN 6 dB above the loudest background noise.");
-    ImGui::EndGroup();
+
+    // ---- controls
+    const float by = top.Max.y + gap;
+    float bx = area.Min.x;
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(3), area.Max.y));
+        const ImRect c = Panel(dl, pr, "THRESHOLD");
+        KnobRow row(c, 3);
+        row.place();
+        ch |= Knob("thr", "OPEN", &g.thresholdDb, -90, 0, -48, Unit::Db, Scale::Linear,
+                   row.style("The gate opens when the mic gets louder than this. Set it just above your background noise."));
+        row.place();
+        ch |= Knob("hys", "HYSTERESIS", &g.hysteresisDb, 0, 24, 6, Unit::Db, Scale::Linear,
+                   row.style("How far below OPEN the level must fall before the gate may close. Stops chattering on quiet word endings."));
+        row.place();
+        ch |= Knob("range", "RANGE", &g.rangeDb, -90, 0, -70, Unit::Db, Scale::Linear,
+                   row.style("How much the closed gate turns the mic down. -70 dB = silence, -20 dB = just quieter (more natural)."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(3), area.Max.y));
+        const ImRect c = Panel(dl, pr, "TIMING");
+        KnobRow row(c, 3);
+        row.place();
+        ch |= Knob("att", "ATTACK", &g.attackMs, 0.1f, 50, 1, Unit::Ms, Scale::Log, row.style("How fast the gate opens. Keep it short so word beginnings aren't clipped."));
+        row.place();
+        ch |= Knob("hold", "HOLD", &g.holdMs, 0, 500, 80, Unit::Ms, Scale::Linear,
+                   row.style("How long the gate stays open after the level drops below CLOSE. Bridges short pauses between words."));
+        row.place();
+        ch |= Knob("rel", "RELEASE", &g.releaseMs, 5, 2000, 150, Unit::Ms, Scale::Log, row.style("How slowly the gate fades out when it closes."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const float w = std::floor(230 * s);
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + w, area.Max.y));
+        const ImRect c = Panel(dl, pr, "SIDECHAIN FILTER");
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, c.GetCenter().y - ImGui::GetFrameHeight() * 0.5f));
+        ch |= Toggle("High-pass", &g.sidechainHpEnabled, "The gate ignores everything below the cutoff when deciding to open: rumble, desk thumps, plosives.", 116 * s);
+        KnobRow row(ImRect(ImVec2(c.Min.x + 122 * s, c.Min.y), c.Max), 1);
+        row.place();
+        ImGui::BeginDisabled(!g.sidechainHpEnabled);
+        ch |= Knob("schp", "CUTOFF", &g.sidechainHpHz, 20, 1000, 120, Unit::Hz, Scale::Log, row.style("Frequencies below this don't count for the gate's decision. Your voice itself is not filtered."));
+        ImGui::EndDisabled();
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), area.Max);
+        const ImRect c = Panel(dl, pr, "QUICK SETUP");
+        ImGui::SetCursorScreenPos(c.Min);
+        if (TextButton("Set from noise floor", Icon::Bolt, "Stay quiet for 2 seconds, then click: sets OPEN 6 dB above the loudest background noise.",
+                       std::min(c.GetWidth(), 220 * s), true)) {
+            const float noise = recentMax(a, 2.0f, &HistoryEntry::gateDetDb);
+            g.thresholdDb = std::clamp(noise + 6.0f, -80.0f, -10.0f);
+            ch = true;
+        }
+        panelText(ImRect(ImVec2(c.Min.x, c.Min.y + ImGui::GetFrameHeight() + 8 * s), c.Max),
+                  "Stay quiet for two seconds, then click: OPEN lands 6 dB above your loudest background noise.\n"
+                  "Word endings cut off? Raise HOLD or RELEASE, or lower OPEN.", true);
+    }
     if (ch) a.commit();
 }
 
@@ -318,40 +618,42 @@ void eqView(App& a) {
     auto& eq = a.p.eq;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
-    header("EQUALIZER", "Drag nodes · wheel = Q · double-click empty space to add a band · right-click a node for type/slope");
+    const ImRect area = contentArea();
+    const float gap = gapPx(), ctrlH = ctrlRowH();
+    const ImU32 ac = accent();
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
 
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float plotH = std::max(140.0f * s, avail.y - knobRowH() - 50 * s);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImRect r(p0, ImVec2(p0.x + avail.x, p0.y + plotH));
+    const ImRect r = Panel(dl, top, "FREQUENCY RESPONSE  ·  SPECTRUM BEFORE (GREY) AND AFTER (FILLED)");
+    ImGui::SetCursorScreenPos(r.Min);
     ImGui::InvisibleButton("##eqplot", r.GetSize(), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     const FreqAxis fx{r.Min.x, r.Max.x};
-    const DbAxis eqAx{r.Min.y + 6 * s, r.Max.y - 6 * s, -24.0f, 24.0f};
+    const DbAxis eqAx{r.Min.y + 8 * s, r.Max.y - 8 * s, -24.0f, 24.0f};
     const DbAxis spAx{r.Min.y, r.Max.y, -90.0f, 6.0f};
     const double fs = a.sampleRate();
 
-    plotFrame(dl, r);
+    PlotFrame(dl, r);
     dl->PushClipRect(r.Min, r.Max, true);
     drawFreqGrid(dl, fx, r.Min.y, r.Max.y, true);
     dbGrid(dl, r, eqAx, 6.0f, true, true);
 
     // spectra
     const float step = 2.0f;
-    std::vector<ImVec2> pre, post;
+    static std::vector<ImVec2> pre, post, pts;
+    pre.clear();
+    post.clear();
     for (float x = r.Min.x; x < r.Max.x; x += step) {
         const float f0 = fx.toFreq(x), f1 = fx.toFreq(x + step);
         pre.emplace_back(x, spAx.toY(a.preSpec.levelDb(f0, f1)));
         const float yp = spAx.toY(a.postSpec.levelDb(f0, f1));
         post.emplace_back(x, yp);
-        dl->AddRectFilled(ImVec2(x, yp), ImVec2(x + step, r.Max.y), IM_COL32(56, 214, 196, 28));
+        dl->AddRectFilledMultiColor(ImVec2(x, yp), ImVec2(x + step, r.Max.y), withAlpha(ac, 46), withAlpha(ac, 46), withAlpha(ac, 8), withAlpha(ac, 8));
     }
-    dl->AddPolyline(pre.data(), (int)pre.size(), IM_COL32(170, 180, 200, 70), 0, 1.0f * s);
-    dl->AddPolyline(post.data(), (int)post.size(), IM_COL32(56, 214, 196, 150), 0, 1.2f * s);
+    dl->AddPolyline(pre.data(), (int)pre.size(), IM_COL32(170, 180, 200, 80), 0, 1.0f * s);
+    dl->AddPolyline(post.data(), (int)post.size(), withAlpha(ac, 170), 0, 1.2f * s);
 
     // band curves + total
     BiquadCoeffs cf[Equalizer::kMaxSections];
-    std::vector<ImVec2> pts;
     auto bandDb = [&](const EqBand& b, double f) {
         const int n = Equalizer::bandCoeffs(b, fs, cf);
         double d = 0;
@@ -369,14 +671,15 @@ void eqView(App& a) {
             const ImDrawListFlags fl = dl->Flags;
             dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
             for (size_t k = 0; k + 1 < pts.size(); ++k)
-                dl->AddQuadFilled(ImVec2(pts[k].x, y0), pts[k], pts[k + 1], ImVec2(pts[k + 1].x, y0), bandColor(i, 40));
+                dl->AddQuadFilled(ImVec2(pts[k].x, y0), pts[k], pts[k + 1], ImVec2(pts[k + 1].x, y0), bandColor(i, 44));
             dl->Flags = fl;
         }
-        dl->AddPolyline(pts.data(), (int)pts.size(), bandColor(i, sel ? 200 : 90), 0, 1.2f * s);
+        dl->AddPolyline(pts.data(), (int)pts.size(), bandColor(i, sel ? 210 : 95), 0, 1.2f * s);
     }
     pts.clear();
     for (float x = r.Min.x; x <= r.Max.x; x += step)
         pts.emplace_back(x, eqAx.toY(std::clamp((float)Equalizer::responseDb(eq, fs, fx.toFreq(x)), -30.0f, 30.0f)));
+    if (eq.enabled) dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(255, 255, 255, 40), 0, 5.0f * s);   // glow
     dl->AddPolyline(pts.data(), (int)pts.size(), eq.enabled ? col::white : col::textDim, 0, 2.2f * s);
 
     // nodes
@@ -395,7 +698,10 @@ void eqView(App& a) {
     for (int i = 0; i < kEqBands; ++i) {
         const ImVec2 np = nodePos(i);
         const float d = std::hypot(np.x - m.x, np.y - m.y);
-        if (d < best && (eq.bands[i].enabled || i == a.eqBand)) { best = d; hot = i; }
+        if (d < best && (eq.bands[i].enabled || i == a.eqBand)) {
+            best = d;
+            hot = i;
+        }
     }
     static int drag = -1;
     bool ch = false;
@@ -439,93 +745,192 @@ void eqView(App& a) {
         a.eqBand = hot;
         ImGui::OpenPopup("bandmenu");
     }
+    ImGui::PushFont(fontSmallBold());
     for (int i = 0; i < kEqBands; ++i) {
         const EqBand& b = eq.bands[i];
         if (!b.enabled && i != a.eqBand) continue;
         const ImVec2 np = nodePos(i);
-        const float rad = (i == hot || i == drag ? 9.0f : 7.5f) * s;
-        if (b.enabled) dl->AddCircleFilled(np, rad, bandColor(i), 20);
-        else dl->AddCircle(np, rad, bandColor(i, 160), 20, 1.5f * s);
-        if (i == a.eqBand) dl->AddCircle(np, rad + 3 * s, col::white, 20, 1.5f * s);
+        const float rad = (i == hot || i == drag ? 10.0f : 8.5f) * s;
+        if (b.enabled) {
+            dl->AddCircleFilled(ImVec2(np.x, np.y + 1.5f * s), rad + 1 * s, IM_COL32(0, 0, 0, 120), 24);
+            dl->AddCircleFilled(np, rad, bandColor(i), 24);
+            dl->AddCircle(np, rad, IM_COL32(255, 255, 255, 90), 24, 1.0f * s);
+        } else {
+            dl->AddCircleFilled(np, rad, IM_COL32(20, 23, 29, 230), 24);
+            dl->AddCircle(np, rad, bandColor(i, 180), 24, 1.5f * s);
+        }
+        if (i == a.eqBand) dl->AddCircle(np, rad + 3.5f * s, col::white, 24, 1.5f * s);
         char n[4];
         std::snprintf(n, sizeof(n), "%d", i + 1);
-        ImGui::PushFont(fontSmall());
         const ImVec2 ts = ImGui::CalcTextSize(n);
-        dl->AddText(ImVec2(np.x - ts.x * 0.5f, np.y - ts.y * 0.5f), b.enabled ? IM_COL32(10, 12, 16, 255) : col::text, n);
-        ImGui::PopFont();
+        dl->AddText(ImVec2(std::floor(np.x - ts.x * 0.5f), std::floor(np.y - ts.y * 0.5f)), b.enabled ? IM_COL32(10, 12, 16, 255) : col::text, n);
     }
+    ImGui::PopFont();
     if (hov && hot >= 0 && drag < 0) {
         const EqBand& b = eq.bands[hot];
-        ImGui::SetTooltip("Band %d  ·  %s  ·  %s  ·  %+.1f dB  ·  Q %.2f", hot + 1, toString((EqType)b.type),
-                          formatFreq(b.freq).c_str(), b.gainDb, b.q);
-    } else if (hov && hot < 0 && drag < 0) {
-        ImGui::SetTooltip("%s  ·  %+.1f dB", formatFreq(fx.toFreq(m.x)).c_str(), eqAx.toDb(m.y));
+        ImGui::SetTooltip("Band %d  ·  %s  ·  %s  ·  %+.1f dB  ·  Q %.2f\nDrag: frequency / gain   Wheel: Q   Double-click: on/off   Right-click: type", hot + 1,
+                          toString((EqType)b.type), formatFreq(b.freq).c_str(), b.gainDb, b.q);
+    } else if (hov && hot < 0 && drag < 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ImGui::SetTooltip("%s  ·  %+.1f dB\nDouble-click to add a band here", formatFreq(fx.toFreq(m.x)).c_str(), eqAx.toDb(m.y));
     }
     dl->PopClipRect();
+    PlotFrameBorder(dl, r);
 
     if (ImGui::BeginPopup("bandmenu")) {
         EqBand& b = eq.bands[menuBand];
-        ImGui::TextDisabled("Band %d", menuBand + 1);
+        ImGui::PushFont(fontSmallBold());
+        ImGui::TextColored(toVec4(bandColor(menuBand)), "BAND %d", menuBand + 1);
+        ImGui::PopFont();
+        ImGui::Separator();
         for (int t = 0; t < (int)EqType::Count; ++t)
-            if (ImGui::MenuItem(toString((EqType)t), nullptr, b.type == t)) { b.type = t; ch = true; }
+            if (ImGui::MenuItem(toString((EqType)t), nullptr, b.type == t)) {
+                b.type = t;
+                ch = true;
+            }
         if (b.type == (int)EqType::LowCut || b.type == (int)EqType::HighCut) {
             ImGui::Separator();
             for (int sl : {12, 24, 36, 48}) {
                 char lbl[16];
                 std::snprintf(lbl, sizeof(lbl), "%d dB/oct", sl);
-                if (ImGui::MenuItem(lbl, nullptr, b.slopeDbOct == sl)) { b.slopeDbOct = sl; ch = true; }
+                if (ImGui::MenuItem(lbl, nullptr, b.slopeDbOct == sl)) {
+                    b.slopeDbOct = sl;
+                    ch = true;
+                }
             }
         }
         ImGui::Separator();
-        if (ImGui::MenuItem(b.enabled ? "Disable band" : "Enable band")) { b.enabled = !b.enabled; ch = true; }
+        if (ImGui::MenuItem(b.enabled ? "Turn band off" : "Turn band on")) {
+            b.enabled = !b.enabled;
+            ch = true;
+        }
+        if (ImGui::MenuItem("Reset band to default")) {
+            b = defaultVoiceParams().eq.bands[menuBand];
+            ch = true;
+        }
         ImGui::EndPopup();
     }
 
-    // ---- band selector + controls
-    ImGui::Spacing();
-    for (int i = 0; i < kEqBands; ++i) {
-        if (i) ImGui::SameLine(0, 4 * s);
-        const bool sel = i == a.eqBand;
-        const bool on = eq.bands[i].enabled;
-        ImGui::PushStyleColor(ImGuiCol_Button, sel ? toVec4(bandColor(i, 120)) : toVec4(on ? bandColor(i, 45) : col::panel2));
-        ImGui::PushStyleColor(ImGuiCol_Text, toVec4(on || sel ? col::white : col::textDim));
-        char lbl[8];
-        std::snprintf(lbl, sizeof(lbl), "%d", i + 1);
-        if (ImGui::Button(lbl, ImVec2(30 * s, 0))) a.eqBand = i;
-        ImGui::PopStyleColor(2);
+    // ---- controls
+    const float by = top.Max.y + gap;
+    float bx = area.Min.x;
+    {   // band selector: 8 chips in two rows
+        const float w = std::floor(196 * s);
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + w, area.Max.y));
+        const ImRect c = Panel(dl, pr, "BANDS");
+        const float cwid = std::floor((c.GetWidth() - 3 * 5 * s) / 4), chh = std::floor(30 * s);
+        const float y0 = c.Min.y + std::floor((c.GetHeight() - 2 * chh - 6 * s - 20 * s) * 0.5f);
+        ImGui::PushFont(fontBold());
+        for (int i = 0; i < kEqBands; ++i) {
+            const ImVec2 cp(c.Min.x + (float)(i % 4) * (cwid + 5 * s), y0 + (float)(i / 4) * (chh + 6 * s));
+            ImGui::SetCursorScreenPos(cp);
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##chip", ImVec2(cwid, chh))) a.eqBand = i;
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                eq.bands[i].enabled = !eq.bands[i].enabled;
+                ch = true;
+            }
+            const bool chov = ImGui::IsItemHovered();
+            ImGui::PopID();
+            const bool sel = i == a.eqBand, on = eq.bands[i].enabled != 0;
+            const ImRect cr(cp, ImVec2(cp.x + cwid, cp.y + chh));
+            const ImU32 bc = bandColor(i);
+            if (on) GradRect(dl, cr.Min, cr.Max, mixCol(col::panel3, bc, sel ? 0.85f : 0.4f), mixCol(col::panel2, bc, sel ? 0.6f : 0.22f), 5 * s);
+            else GradRect(dl, cr.Min, cr.Max, chov ? col::panel3 : col::panel2, col::panelLo, 5 * s);
+            dl->AddRect(cr.Min, cr.Max, sel ? col::white : on ? withAlpha(bc, 170) : IM_COL32(255, 255, 255, 24), 5 * s, 0, sel ? 1.6f * s : 1.0f);
+            char n[4];
+            std::snprintf(n, sizeof(n), "%d", i + 1);
+            const ImVec2 ts = ImGui::CalcTextSize(n);
+            dl->AddText(ImVec2(std::floor(cr.GetCenter().x - ts.x * 0.5f), std::floor(cr.GetCenter().y - ts.y * 0.5f)),
+                        on ? (sel ? IM_COL32(10, 12, 16, 255) : col::white) : col::textFaint, n);
+            if (chov && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                const EqBand& b = eq.bands[i];
+                ImGui::PushFont(io.Fonts->Fonts[0]);
+                ImGui::SetTooltip("Band %d: %s, %s%s\nClick to select, double-click to turn on/off.", i + 1, toString((EqType)b.type), formatFreq(b.freq).c_str(),
+                                  on ? "" : " (off)");
+                ImGui::PopFont();
+            }
+        }
+        ImGui::PopFont();
+        ImGui::PushFont(fontTiny());
+        const char* hint = "click: select  ·  double-click: on/off";
+        dl->AddText(ImVec2(c.Min.x + std::floor((c.GetWidth() - ImGui::CalcTextSize(hint).x) * 0.5f), y0 + 2 * chh + 12 * s), col::textFaint, hint);
+        ImGui::PopFont();
+        bx = pr.Max.x + gap;
     }
     EqBand& b = eq.bands[a.eqBand];
-    ImGui::SameLine(0, 16 * s);
-    ch |= PowerButton("bandon", &b.enabled, ImGui::GetFrameHeight());
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(130 * s);
-    if (ImGui::BeginCombo("##type", toString((EqType)b.type))) {
-        for (int t = 0; t < (int)EqType::Count; ++t)
-            if (ImGui::Selectable(toString((EqType)t), b.type == t)) { b.type = t; ch = true; }
-        ImGui::EndCombo();
-    }
-    const bool isCut = b.type == (int)EqType::LowCut || b.type == (int)EqType::HighCut;
-    if (isCut) {
-        ImGui::SameLine();
-        int slopeIdx = std::clamp(b.slopeDbOct / 12 - 1, 0, 3);
-        const char* slopes[] = {"12", "24", "36", "48 dB/oct"};
-        if (Segmented("slope", &slopeIdx, slopes, 4)) { b.slopeDbOct = (slopeIdx + 1) * 12; ch = true; }
-    }
-
-    ImGui::Spacing();
     const ImU32 bc = bandColor(a.eqBand);
-    ch |= Knob("freq", "FREQUENCY", &b.freq, 20, 20000, 1000, b.freq >= 1000 ? "%.0f Hz" : "%.1f Hz", Scale::Log, bc);
-    ImGui::SameLine();
-    const bool hasGain = !isCut && b.type != (int)EqType::Notch;
-    ImGui::BeginDisabled(!hasGain);
-    ch |= Knob("gain", "GAIN", &b.gainDb, -24, 24, 0, "%+.1f dB", Scale::Linear, bc);
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(isCut && b.slopeDbOct != 12);
-    ch |= Knob("q", "Q", &b.q, 0.1f, 18, 0.707f, "%.2f", Scale::Log, bc);
-    ImGui::EndDisabled();
-    ImGui::SameLine(0, 30 * s);
-    ch |= Knob("eqout", "EQ OUTPUT", &eq.outputDb, -24, 24, 0, "%+.1f dB");
+    const bool isCut = b.type == (int)EqType::LowCut || b.type == (int)EqType::HighCut;
+    {
+        const float colW = std::floor(186 * s);
+        const float w = colW + knobPanelW(3);
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + w, area.Max.y));
+        char title[48];
+        std::snprintf(title, sizeof(title), "BAND %d  ·  %s", a.eqBand + 1, toString((EqType)b.type));
+        for (char* q = title; *q; ++q) *q = (char)std::toupper((unsigned char)*q);
+        const ImRect c = Panel(dl, pr, title, bc);
+        setAccent(bc);
+        const float fh = ImGui::GetFrameHeight();
+        const float y0 = c.Min.y + std::floor((c.GetHeight() - 2 * fh - 10 * s) * 0.5f);
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, y0));
+        ch |= PowerButton("bandon", &b.enabled, fh, bc);
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + fh + 10 * s, y0));
+        if (ComboBegin("##type", toString((EqType)b.type), colW - fh - 22 * s)) {
+            for (int t = 0; t < (int)EqType::Count; ++t)
+                if (ImGui::Selectable(toString((EqType)t), b.type == t)) {
+                    b.type = t;
+                    ch = true;
+                }
+            ImGui::EndCombo();
+        }
+        Tip("Filter shape. Bell: boost/cut around a frequency. Shelf: everything above/below. Cut: remove everything beyond. Notch: remove one frequency.");
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, y0 + fh + 10 * s));
+        ImGui::BeginDisabled(!isCut);
+        int slopeIdx = std::clamp(b.slopeDbOct / 12 - 1, 0, 3);
+        const char* slopes[] = {"12", "24", "36", "48"};
+        if (Segmented("slope", &slopeIdx, slopes, 4, colW - 60 * s)) {
+            b.slopeDbOct = (slopeIdx + 1) * 12;
+            ch = true;
+        }
+        ImGui::EndDisabled();
+        Tip("Steepness of a Low Cut / High Cut band, in dB per octave.");
+        ImGui::PushFont(fontTiny());
+        dl->AddText(ImVec2(c.Min.x + colW - 54 * s, y0 + fh + 10 * s + (fh - ImGui::GetFontSize()) * 0.5f), isCut ? col::textDim : col::textFaint, "dB/oct");
+        ImGui::PopFont();
+
+        KnobRow row(ImRect(ImVec2(c.Min.x + colW, c.Min.y), c.Max), 3);
+        row.place();
+        ch |= Knob("freq", "FREQUENCY", &b.freq, 20, 20000, defaultVoiceParams().eq.bands[a.eqBand].freq, Unit::Hz, Scale::Log,
+                   row.style("Center / corner frequency of this band.", bc));
+        const bool hasGain = !isCut && b.type != (int)EqType::Notch;
+        row.place();
+        ImGui::BeginDisabled(!hasGain);
+        ch |= Knob("gain", "GAIN", &b.gainDb, -24, 24, 0, Unit::DbSigned, Scale::Linear, row.style("Boost or cut. Cut and notch bands have no gain.", bc));
+        ImGui::EndDisabled();
+        row.place();
+        ImGui::BeginDisabled(isCut && b.slopeDbOct != 12);
+        ch |= Knob("q", "Q", &b.q, 0.1f, 18, 0.707f, Unit::Q, Scale::Log, row.style("Width of the band: low Q = wide and gentle, high Q = narrow and surgical.", bc));
+        ImGui::EndDisabled();
+        setAccent(ac);
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(1, 96.0f), area.Max.y));
+        const ImRect c = Panel(dl, pr, "OUTPUT");
+        KnobRow row(c, 1, 96.0f);
+        row.place();
+        ch |= Knob("eqout", "EQ GAIN", &eq.outputDb, -24, 24, 0, Unit::DbSigned, Scale::Linear,
+                   row.style("Level after the EQ. Use it to compensate when your boosts or cuts change the overall loudness."));
+        bx = pr.Max.x + gap;
+    }
+    if (area.Max.x - bx > 150 * s) {
+        const ImRect pr(ImVec2(bx, by), area.Max);
+        const ImRect c = Panel(dl, pr, "ON THE GRAPH");
+        panelText(c, "Drag a node: frequency and gain (Shift = fine)\n"
+                     "Mouse wheel on a node: Q\n"
+                     "Double-click empty space: new band\n"
+                     "Double-click a node: on / off\n"
+                     "Right-click a node: type, slope, reset");
+    }
     if (ch) a.commit();
 }
 
@@ -535,115 +940,336 @@ void compView(App& a) {
     const float s = S();
     auto& c = a.p.comp;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    header("COMPRESSOR", "Evens out your level. Drag the threshold point on the curve.");
+    const ImRect area = contentArea();
+    const float gap = gapPx(), ctrlH = ctrlRowH();
+    const ImU32 ac = accent();
     bool ch = false;
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
+    const float lo = -80.0f;
+    const bool lev = c.upEnabled != 0;
 
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float plotH = std::max(140.0f * s, avail.y - knobRowH() - 14 * s);
-    const float sq = std::min(plotH, avail.x * 0.36f);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-
-    // ---- transfer curve
-    const ImRect tr(p0, ImVec2(p0.x + sq, p0.y + sq));
+    // ---- gain map (transfer curve)
+    const float side = std::min(top.GetHeight() - PanelHeaderH() - 16 * s, top.GetWidth() * 0.38f);
+    const ImRect mapR(top.Min, ImVec2(top.Min.x + side + 16 * s, top.Max.y));
+    const ImRect mc = Panel(dl, mapR, "GAIN MAP  ·  INPUT > OUTPUT LEVEL");
+    const ImRect tr(ImVec2(mc.Min.x, mc.Min.y + std::floor((mc.GetHeight() - side) * 0.5f)), ImVec2(mc.Min.x + side, mc.Min.y + std::floor((mc.GetHeight() - side) * 0.5f) + side));
+    ImGui::SetCursorScreenPos(tr.Min);
     ImGui::InvisibleButton("##curve", tr.GetSize());
     const bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
-    plotFrame(dl, tr);
-    const float lo = -60.0f;
+    PlotFrame(dl, tr);
+    dl->PushClipRect(tr.Min, tr.Max, true);
     auto X = [&](float db) { return tr.Min.x + (db - lo) / -lo * tr.GetWidth(); };
     auto Y = [&](float db) { return tr.Max.y - (db - lo) / -lo * tr.GetHeight(); };
-    ImGui::PushFont(fontSmall());
-    for (float d = lo; d <= 0.0f; d += 12.0f) {
-        dl->AddLine(ImVec2(X(d), tr.Min.y), ImVec2(X(d), tr.Max.y), col::grid);
-        dl->AddLine(ImVec2(tr.Min.x, Y(d)), ImVec2(tr.Max.x, Y(d)), col::grid);
-        char b[8];
-        std::snprintf(b, sizeof(b), "%.0f", d);
-        dl->AddText(ImVec2(X(d) + 2 * s, tr.Max.y - 14 * s), col::textDim, b);
+    auto toDb = [&](float x) { return lo + (x - tr.Min.x) / tr.GetWidth() * -lo; };
+
+    // zones of the leveler
+    ImGui::PushFont(fontTiny());
+    if (lev) {
+        const float xf = X(c.floorDb), xt = X(c.upThresholdDb);
+        // protected noise zone: hatched
+        dl->AddRectFilled(tr.Min, ImVec2(xf, tr.Max.y), IM_COL32(238, 82, 92, 20));
+        dl->PushClipRect(tr.Min, ImVec2(xf, tr.Max.y), true);
+        for (float o = -tr.GetHeight(); o < xf - tr.Min.x; o += 9 * s)
+            dl->AddLine(ImVec2(tr.Min.x + o, tr.Max.y), ImVec2(tr.Min.x + o + tr.GetHeight(), tr.Min.y), IM_COL32(238, 82, 92, 26));
+        dl->PopClipRect();
+        // leveling window
+        dl->AddRectFilledMultiColor(ImVec2(xf, tr.Min.y), ImVec2(xt, tr.Max.y), withAlpha(col::boost, 40), withAlpha(col::boost, 40), withAlpha(col::boost, 12),
+                                    withAlpha(col::boost, 12));
+        auto zoneLabel = [&](float x0, float x1, const char* full, const char* brief, ImU32 colr) {
+            const char* t = ImGui::CalcTextSize(full).x < x1 - x0 - 8 * s ? full : brief;
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            if (ts.x < x1 - x0 - 4 * s) dl->AddText(ImVec2(std::floor((x0 + x1 - ts.x) * 0.5f), tr.Min.y + 5 * s), colr, t);
+        };
+        zoneLabel(tr.Min.x, xf, "PROTECTED NOISE ZONE", "NOISE", IM_COL32(244, 130, 138, 230));
+        zoneLabel(xf, xt, "LEVELING WINDOW", "LEVEL", col::boost);
     }
+    for (float d = lo; d <= 0.0f; d += 10.0f) {
+        const bool major = std::fmod(-d, 20.0f) < 0.5f;
+        dl->AddLine(ImVec2(std::floor(X(d)) + 0.5f, tr.Min.y), ImVec2(std::floor(X(d)) + 0.5f, tr.Max.y), major ? col::grid : IM_COL32(255, 255, 255, 7));
+        dl->AddLine(ImVec2(tr.Min.x, std::floor(Y(d)) + 0.5f), ImVec2(tr.Max.x, std::floor(Y(d)) + 0.5f), major ? col::grid : IM_COL32(255, 255, 255, 7));
+        if (major && d > lo && d < 0.0f) {
+            char b[8];
+            std::snprintf(b, sizeof(b), "%.0f", d);
+            dl->AddText(ImVec2(X(d) + 3 * s, tr.Max.y - 14 * s), col::textDim, b);
+            dl->AddText(ImVec2(tr.Min.x + 4 * s, Y(d) - 13 * s), col::textDim, b);
+        }
+    }
+    dl->AddText(ImVec2(tr.Max.x - ImGui::CalcTextSize("in dB").x - 5 * s, tr.Max.y - 14 * s), col::textFaint, "in dB");
+    dl->AddText(ImVec2(tr.Min.x + 4 * s, tr.Min.y + (lev ? 18 * s : 4 * s)), col::textFaint, "out dB");
     ImGui::PopFont();
     dl->AddLine(ImVec2(X(lo), Y(lo)), ImVec2(X(0), Y(0)), col::gridStrong, 1.0f);
-    std::vector<ImVec2> pts;
+
+    // curve, with the gain it applies shaded against the 1:1 diagonal
+    static std::vector<ImVec2> pts;
+    pts.clear();
     for (float d = lo; d <= 0.0f; d += 0.5f) pts.emplace_back(X(d), Y(Compressor::staticCurveDb(c, d)));
-    dl->AddPolyline(pts.data(), (int)pts.size(), c.enabled ? col::accent : col::textDim, 0, 2.5f * s);
-    const ImVec2 tp(X(c.thresholdDb), Y(c.thresholdDb));
-    dl->AddCircleFilled(tp, (hov || act ? 7.0f : 5.5f) * s, col::white, 16);
-    if (act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
-        const float d = lo + (ImGui::GetIO().MousePos.x - tr.Min.x) / tr.GetWidth() * -lo;
-        c.thresholdDb = std::clamp(d, -60.0f, 0.0f);
+    if (c.enabled) {
+        const ImDrawListFlags fl = dl->Flags;
+        dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+        for (size_t k = 0; k + 1 < pts.size(); ++k) {
+            const float d0 = lo + 0.5f * (float)k;
+            const ImVec2 u0(pts[k].x, Y(d0)), u1(pts[k + 1].x, Y(d0 + 0.5f));
+            const bool boost = pts[k].y + pts[k + 1].y < u0.y + u1.y;
+            dl->AddQuadFilled(u0, pts[k], pts[k + 1], u1, boost ? withAlpha(col::boost, 60) : withAlpha(col::warm, 60));
+        }
+        dl->Flags = fl;
+        dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(ac, 50), 0, 6.0f * s);
+    }
+    dl->AddPolyline(pts.data(), (int)pts.size(), c.enabled ? col::white : col::textDim, 0, 2.2f * s);
+
+    // handles: threshold point, leveler floor + target lines
+    static int drag = 0;   // 1 threshold, 2 floor, 3 target
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    const ImVec2 tp(X(c.thresholdDb), Y(Compressor::staticCurveDb(c, c.thresholdDb)));
+    int near = 0;
+    if (hov) {
+        if (std::hypot(m.x - tp.x, m.y - tp.y) < 12 * s) near = 1;
+        else if (lev && std::fabs(m.x - X(c.upThresholdDb)) < 7 * s) near = 3;
+        else if (lev && std::fabs(m.x - X(c.floorDb)) < 7 * s) near = 2;
+    }
+    if (ImGui::IsItemActivated()) drag = near ? near : 1;
+    if (!act) drag = 0;
+    if (drag && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+        const float d = toDb(m.x);
+        if (drag == 1) c.thresholdDb = std::clamp(d, -60.0f, 0.0f);
+        else if (drag == 2) c.floorDb = std::clamp(d, -80.0f, std::min(-20.0f, c.upThresholdDb - 3.0f));
+        else c.upThresholdDb = std::clamp(d, std::max(-60.0f, c.floorDb + 3.0f), -6.0f);
         ch = true;
     }
-    if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    if (hov || act) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    ImGui::PushFont(fontTiny());
+    if (lev) {
+        auto handle = [&](float db, ImU32 colr, const char* name, bool hi, bool dashed, float labelY) {
+            const float x = std::floor(X(db)) + 0.5f;
+            if (dashed) DashedVLine(dl, x, tr.Min.y, tr.Max.y, colr, (hi ? 2.5f : 1.5f) * s);
+            else dl->AddLine(ImVec2(x, tr.Min.y), ImVec2(x, tr.Max.y), colr, (hi ? 2.5f : 1.5f) * s);
+            const ImRect gr(ImVec2(x - 6 * s, tr.Max.y - 40 * s), ImVec2(x + 6 * s, tr.Max.y - 20 * s));
+            dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : colr, 3 * s);
+            for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), IM_COL32(10, 12, 16, 200));
+            char b[40];
+            std::snprintf(b, sizeof(b), "%s %.0f dB", name, db);
+            const ImVec2 ts = ImGui::CalcTextSize(b);
+            const float lx = x + 9 * s + ts.x < tr.Max.x ? x + 9 * s : x - 9 * s - ts.x;
+            dl->AddRectFilled(ImVec2(lx - 3 * s, labelY - 1 * s), ImVec2(lx + ts.x + 3 * s, labelY + ts.y + 1 * s), IM_COL32(9, 11, 14, 200), 2 * s);
+            dl->AddText(ImVec2(lx, labelY), colr, b);
+        };
+        handle(c.floorDb, IM_COL32(244, 120, 128, 255), "FLOOR", near == 2 || drag == 2, true, tr.Max.y - 37 * s);
+        handle(c.upThresholdDb, col::boost, "TARGET", near == 3 || drag == 3, false, tr.Max.y - 56 * s);
+    }
+    {
+        DashedVLine(dl, std::floor(tp.x) + 0.5f, tr.Min.y, tr.Max.y, withAlpha(col::warm, 120), 1.0f * s);
+        char b[40];
+        std::snprintf(b, sizeof(b), "THRESHOLD %.0f dB", c.thresholdDb);
+        const ImVec2 ts = ImGui::CalcTextSize(b);
+        const float lx = tp.x - 8 * s - ts.x > tr.Min.x + 30 * s ? tp.x - 8 * s - ts.x : tp.x + 10 * s;
+        const float lyy = std::max(tr.Min.y + 20 * s, tp.y - 22 * s);
+        dl->AddRectFilled(ImVec2(lx - 3 * s, lyy - 1 * s), ImVec2(lx + ts.x + 3 * s, lyy + ts.y + 1 * s), IM_COL32(9, 11, 14, 200), 2 * s);
+        dl->AddText(ImVec2(lx, lyy), col::warm, b);
+    }
+    ImGui::PopFont();
+    const bool hiT = near == 1 || drag == 1;
+    dl->AddCircleFilled(ImVec2(tp.x, tp.y + 1.5f * s), (hiT ? 8.5f : 7.0f) * s, IM_COL32(0, 0, 0, 130), 20);
+    dl->AddCircleFilled(tp, (hiT ? 7.5f : 6.0f) * s, col::white, 20);
+    dl->AddCircle(tp, (hiT ? 7.5f : 6.0f) * s, col::warm, 20, 2.0f * s);
     const float inNow = recentMax(a, 0.06f, &HistoryEntry::compInDb);
     if (inNow > lo) {
         const ImVec2 dp(X(inNow), Y(Compressor::staticCurveDb(c, inNow)));
-        dl->AddCircleFilled(dp, 5 * s, col::warm, 16);
-        dl->AddLine(ImVec2(dp.x, tr.Max.y), dp, IM_COL32(255, 160, 64, 80), 1.0f);
+        dl->AddLine(ImVec2(dp.x, tr.Max.y), dp, withAlpha(ac, 90), 1.0f);
+        dl->AddCircleFilled(dp, 8 * s, withAlpha(ac, 60), 16);
+        dl->AddCircleFilled(dp, 4.5f * s, ac, 16);
     }
-
-    // ---- GR history
-    ImGui::SameLine(0, 10 * s);
-    const ImVec2 p1 = ImGui::GetCursorScreenPos();
-    const float hw = avail.x - sq - 10 * s - 70 * s;
-    const ImRect hr(p1, ImVec2(p1.x + hw, p1.y + sq));
-    ImGui::Dummy(hr.GetSize());
-    plotFrame(dl, hr);
-    dl->PushClipRect(hr.Min, hr.Max, true);
-    const DbAxis lvl{hr.Min.y, hr.Max.y, -72.0f, 0.0f};
-    dbGrid(dl, hr, lvl, 12.0f, true);
-    const int cols = std::max(1, (int)(hr.GetWidth() / 2));
-    static std::vector<Column> cs;
-    aggregate(a, 6.0f, cols, cs);
-    const float cw = hr.GetWidth() / cols;
-    const float grScale = hr.GetHeight() / 24.0f;   // GR drawn from the top, 24 dB full scale
-    for (int i = 0; i < cols; ++i) {
-        if (!cs[i].valid) continue;
-        const float x = hr.Min.x + i * cw;
-        if (cs[i].compIn > -120) dl->AddRectFilled(ImVec2(x, lvl.toY(cs[i].compIn)), ImVec2(x + cw + 0.5f, hr.Max.y), IM_COL32(150, 165, 185, 60));
-        if (cs[i].gr < -0.05f) dl->AddRectFilled(ImVec2(x, hr.Min.y), ImVec2(x + cw + 0.5f, hr.Min.y - cs[i].gr * grScale), IM_COL32(255, 160, 64, 150));
-    }
-    ImGui::PushFont(fontSmall());
-    dl->AddText(ImVec2(hr.Max.x - 150 * s, hr.Min.y + 4 * s), col::warm, "gain reduction (24 dB scale)");
-    ImGui::PopFont();
     dl->PopClipRect();
+    PlotFrameBorder(dl, tr);
+    if (hov && !drag && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        const float d = std::clamp(toDb(m.x), lo, 0.0f);
+        const float o = Compressor::staticCurveDb(c, d);
+        ImGui::SetTooltip("In %.1f dB  >  out %.1f dB   (gain %+.1f dB, before makeup)\n%s", d, o, o - d,
+                          near == 1 ? "Drag: compressor threshold" : near == 2 ? "Drag: leveler floor (nothing below it is boosted)"
+                          : near == 3 ? "Drag: leveler target (quieter speech is lifted towards it)" : "Drag anywhere: compressor threshold");
+    }
 
-    // ---- GR meter
-    ImGui::SameLine(0, 10 * s);
-    ImGui::BeginGroup();
-    const float gr = recentMax(a, 0.05f, &HistoryEntry::compGrDb) > -0.01f ? 0.0f : [&] {
-        float m = 0.0f;
+    // ---- gain meter (bipolar)
+    const float meterW = std::floor(92 * s);
+    const ImRect gmR(ImVec2(top.Max.x - meterW, top.Min.y), top.Max);
+    const ImRect gm = Panel(dl, gmR, "GAIN");
+    {
+        float grMin = 0.0f, grMax = 0.0f;
         const int n = a.histCount(), k = std::min(n, (int)(0.05f * a.entriesPerSecond()));
-        for (int i = n - k; i < n; ++i) m = std::min(m, a.histAt(i).compGrDb);
-        return m;
-    }();
-    const ImVec2 mp = ImGui::GetCursorScreenPos();
-    const float mh = sq - 20 * s, mw = 22 * s;
-    dl->AddRectFilled(mp, ImVec2(mp.x + mw, mp.y + mh), col::plotBg, 3 * s);
-    dl->AddRectFilled(mp, ImVec2(mp.x + mw, mp.y + std::min(mh, -gr / 24.0f * mh)), col::warm, 3 * s);
-    ImGui::Dummy(ImVec2(mw, mh));
-    ImGui::Text("%.1f", gr);
-    ImGui::EndGroup();
+        for (int i = n - k; i < n; ++i) {
+            grMin = std::min(grMin, a.histAt(i).compGrDb);
+            grMax = std::max(grMax, a.histAt(i).compGrDb);
+        }
+        const float gr = grMin < -0.05f ? grMin : grMax;
+        const ImRect rd(gm.Min, ImVec2(gm.Max.x, gm.Min.y + 30 * s));
+        dl->AddRectFilled(rd.Min, rd.Max, col::plotBg, 4 * s);
+        dl->AddRect(rd.Min, rd.Max, IM_COL32(255, 255, 255, 20), 4 * s);
+        char b[16];
+        std::snprintf(b, sizeof(b), "%+.1f", std::fabs(gr) < 0.05f ? 0.0f : gr);
+        ImGui::PushFont(fontBold());
+        ImVec2 ts = ImGui::CalcTextSize(b);
+        dl->AddText(ImVec2(std::floor(rd.GetCenter().x - ts.x * 0.5f), std::floor(rd.GetCenter().y - ts.y * 0.5f)),
+                    gr < -0.05f ? col::warm : gr > 0.05f ? col::boost : col::textDim, b);
+        ImGui::PopFont();
+        const ImRect bar(ImVec2(gm.Min.x + 2 * s, rd.Max.y + 12 * s), ImVec2(gm.Min.x + std::floor(gm.GetWidth() * 0.42f), gm.Max.y - 6 * s));
+        PlotFrame(dl, bar);
+        const DbAxis gx{bar.Min.y + 3 * s, bar.Max.y - 3 * s, -24.0f, 24.0f};
+        const float y0 = std::floor(gx.toY(0)) + 0.5f;
+        if (gr < -0.05f) GradRect(dl, ImVec2(bar.Min.x + 2 * s, y0), ImVec2(bar.Max.x - 2 * s, gx.toY(std::max(gr, -24.0f))), IM_COL32(255, 176, 96, 255), IM_COL32(230, 120, 50, 255));
+        if (gr > 0.05f) GradRect(dl, ImVec2(bar.Min.x + 2 * s, gx.toY(std::min(gr, 24.0f))), ImVec2(bar.Max.x - 2 * s, y0), IM_COL32(130, 210, 255, 255), IM_COL32(70, 150, 230, 255));
+        dl->AddLine(ImVec2(bar.Min.x, y0), ImVec2(bar.Max.x, y0), col::white, 1.0f);
+        PlotFrameBorder(dl, bar);
+        ImGui::PushFont(fontTiny());
+        for (float d = -24.0f; d <= 24.0f; d += 6.0f) {
+            const float yy = std::floor(gx.toY(d)) + 0.5f;
+            const bool major = std::fmod(std::fabs(d), 12.0f) < 0.5f;
+            dl->AddLine(ImVec2(bar.Max.x + 2 * s, yy), ImVec2(bar.Max.x + (major ? 7 : 4.5f) * s, yy), IM_COL32(255, 255, 255, major ? 90 : 45));
+            if (major) {
+                std::snprintf(b, sizeof(b), d == 0.0f ? "0" : "%+.0f", d);
+                ts = ImGui::CalcTextSize(b);
+                dl->AddText(ImVec2(gm.Max.x - ts.x, std::floor(yy - ts.y * 0.5f)), d > 0 ? col::boost : d < 0 ? col::warm : col::textDim, b);
+            }
+        }
+        ImGui::PopFont();
+        if (ImGui::IsMouseHoveringRect(gmR.Min, gmR.Max) && ImGui::IsWindowHovered())
+            ImGui::SetTooltip("Gain applied right now (dB, before makeup).\nOrange, downwards: compression.\nBlue, upwards: leveler boost.");
+    }
 
-    // ---- knobs
-    ImGui::Spacing();
-    ch |= Knob("thr", "THRESHOLD", &c.thresholdDb, -60, 0, -22, "%.1f dB");
-    ImGui::SameLine();
-    ch |= Knob("ratio", "RATIO", &c.ratio, 1, 20, 3, "%.1f:1", Scale::Log);
-    ImGui::SameLine();
-    ch |= Knob("knee", "KNEE", &c.kneeDb, 0, 24, 6, "%.1f dB");
-    ImGui::SameLine();
-    ch |= Knob("att", "ATTACK", &c.attackMs, 0.1f, 100, 5, "%.1f ms", Scale::Log);
-    ImGui::SameLine();
-    ch |= Knob("rel", "RELEASE", &c.releaseMs, 10, 1000, 90, "%.0f ms", Scale::Log);
-    ImGui::SameLine();
-    ch |= Knob("mk", "MAKEUP", &c.makeupDb, -12, 24, 0, "%+.1f dB");
-    ImGui::SameLine();
-    float mix = c.mix * 100.0f;
-    if (Knob("mix", "MIX", &mix, 0, 100, 100, "%.0f %%")) { c.mix = mix / 100.0f; ch = true; }
-    ImGui::SameLine(0, 18 * s);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 14 * s));
-    ch |= PillToggle("Auto makeup", &c.autoMakeup);
-    ImGui::TextDisabled("total makeup %+.1f dB", Compressor::effectiveMakeupDb(c));
-    ImGui::EndGroup();
+    // ---- level + gain history
+    const ImRect hR(ImVec2(mapR.Max.x + gap, top.Min.y), ImVec2(gmR.Min.x - gap, top.Max.y));
+    const ImRect hc = Panel(dl, hR, "LEVEL AND GAIN  ·  LAST 6 SECONDS");
+    {
+        float lx = hR.Max.x;
+        PanelLegend(dl, hR, lx, col::warm, "reduction");
+        PanelLegend(dl, hR, lx, col::boost, "boost");
+        PanelLegend(dl, hR, lx, IM_COL32(170, 182, 204, 190), "level into the compressor");
+    }
+    {
+        const float stripH = std::floor(hc.GetHeight() * 0.30f);
+        const ImRect lr(hc.Min, ImVec2(hc.Max.x, hc.Max.y - stripH - 6 * s));
+        const ImRect gr(ImVec2(hc.Min.x, lr.Max.y + 6 * s), hc.Max);
+        const int cols = std::max(1, (int)(lr.GetWidth() / 2));
+        static std::vector<Column> cs;
+        aggregate(a, 6.0f, cols, cs);
+        const float cw = lr.GetWidth() / (float)cols;
+
+        // level
+        PlotFrame(dl, lr);
+        dl->PushClipRect(lr.Min, lr.Max, true);
+        const DbAxis lvl{lr.Min.y + 4 * s, lr.Max.y, -80.0f, 0.0f};
+        if (lev) {
+            dl->AddRectFilled(ImVec2(lr.Min.x, lvl.toY(c.floorDb)), lr.Max, IM_COL32(238, 82, 92, 16));
+            dl->AddRectFilled(ImVec2(lr.Min.x, lvl.toY(c.upThresholdDb)), ImVec2(lr.Max.x, lvl.toY(c.floorDb)), withAlpha(col::boost, 18));
+        }
+        dbGrid(dl, lr, lvl, 20.0f, true);
+        for (int i = 0; i < cols; ++i) {
+            const Column& k = cs[(size_t)i];
+            if (!k.valid || k.compIn <= -120) continue;
+            const float x = lr.Min.x + (float)i * cw;
+            dl->AddRectFilledMultiColor(ImVec2(x, lvl.toY(k.compIn)), ImVec2(x + cw + 0.5f, lr.Max.y), IM_COL32(170, 182, 204, 110), IM_COL32(170, 182, 204, 110),
+                                        IM_COL32(120, 132, 154, 40), IM_COL32(120, 132, 154, 40));
+        }
+        ImGui::PushFont(fontTiny());
+        auto hline = [&](float db, ImU32 colr, const char* name, bool dashed, bool labelBelow) {
+            const float y = std::floor(lvl.toY(db)) + 0.5f;
+            if (dashed) DashedHLine(dl, lr.Min.x, lr.Max.x, y, colr, 1.2f * s);
+            else dl->AddLine(ImVec2(lr.Min.x, y), ImVec2(lr.Max.x, y), colr, 1.2f * s);
+            const ImVec2 ts = ImGui::CalcTextSize(name);
+            dl->AddText(ImVec2(lr.Max.x - ts.x - 6 * s, labelBelow ? y + 2 * s : y - ts.y - 1 * s), colr, name);
+        };
+        hline(c.thresholdDb, col::warm, "THRESHOLD", false, false);
+        if (lev) {
+            hline(c.upThresholdDb, col::boost, "TARGET", false, true);   // below its line: never collides with THRESHOLD's label
+            hline(c.floorDb, IM_COL32(244, 120, 128, 255), "FLOOR", true, false);
+        }
+        ImGui::PopFont();
+        dl->PopClipRect();
+        PlotFrameBorder(dl, lr);
+
+        // gain: boost up, reduction down
+        PlotFrame(dl, gr);
+        dl->PushClipRect(gr.Min, gr.Max, true);
+        const DbAxis gx{gr.Min.y + 3 * s, gr.Max.y - 3 * s, -24.0f, 24.0f};
+        const float y0 = std::floor(gx.toY(0)) + 0.5f;
+        ImGui::PushFont(fontTiny());
+        for (float d : {-12.0f, 12.0f}) {
+            const float y = std::floor(gx.toY(d)) + 0.5f;
+            dl->AddLine(ImVec2(gr.Min.x, y), ImVec2(gr.Max.x, y), col::grid);
+            char b[8];
+            std::snprintf(b, sizeof(b), "%+.0f", d);
+            dl->AddText(ImVec2(gr.Min.x + 5 * s, y - 6 * s), col::textDim, b);
+        }
+        for (int i = 0; i < cols; ++i) {
+            const Column& k = cs[(size_t)i];
+            if (!k.valid) continue;
+            const float x = gr.Min.x + (float)i * cw;
+            if (k.gr < -0.05f) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + cw + 0.5f, gx.toY(std::max(k.gr, -24.0f))), IM_COL32(255, 160, 64, 220));
+            if (k.boost > 0.05f) dl->AddRectFilled(ImVec2(x, gx.toY(std::min(k.boost, 24.0f))), ImVec2(x + cw + 0.5f, y0), IM_COL32(96, 190, 255, 220));
+        }
+        dl->AddLine(ImVec2(gr.Min.x, y0), ImVec2(gr.Max.x, y0), IM_COL32(255, 255, 255, 90));
+        ImGui::PopFont();
+        dl->PopClipRect();
+        PlotFrameBorder(dl, gr);
+    }
+
+    // ---- controls: compressor (8 knobs + toggle) | leveler (toggle + 4 knobs)
+    const float by = top.Max.y + gap;
+    const float toggleCol = std::floor(112 * s);
+    const float cell = std::floor(std::min(84 * s, (area.GetWidth() - gap - 32 * s - 2 * toggleCol) / 12.0f));
+    const float compW = 8 * cell + toggleCol + 16 * s;
+    {
+        const ImRect pr(ImVec2(area.Min.x, by), ImVec2(area.Min.x + compW, area.Max.y));
+        const ImRect pc = Panel(dl, pr, "COMPRESSOR  ·  TURNS LOUD PARTS DOWN");
+        KnobRow row(ImRect(pc.Min, ImVec2(pc.Min.x + 8 * cell, pc.Max.y)), 8);
+        row.place();
+        ch |= Knob("thr", "THRESHOLD", &c.thresholdDb, -60, 0, -22, Unit::Db, Scale::Linear, row.style("Levels above this get turned down. Lower = more compression."));
+        row.place();
+        ch |= Knob("ratio", "RATIO", &c.ratio, 1, 20, 3, Unit::Ratio, Scale::Log, row.style("How strongly levels above the threshold are reduced. 3:1 is gentle, 8:1 is firm."));
+        row.place();
+        ch |= Knob("knee", "KNEE", &c.kneeDb, 0, 24, 6, Unit::Db, Scale::Linear, row.style("Rounds the corner at the threshold so compression sets in gradually."));
+        row.place();
+        ch |= Knob("att", "ATTACK", &c.attackMs, 0.1f, 100, 5, Unit::Ms, Scale::Log, row.style("How fast the gain goes down when you get loud. Slower lets consonants punch through."));
+        row.place();
+        ch |= Knob("rel", "RELEASE", &c.releaseMs, 10, 1000, 90, Unit::Ms, Scale::Log, row.style("How fast the gain recovers afterwards. Too fast sounds restless, too slow dulls the next word."));
+        row.place();
+        ch |= Knob("det", "DETECTOR", &c.detectorMs, 1, 200, 10, Unit::Ms, Scale::Log, row.style("Smoothing of the level measurement (used by compressor and leveler). Larger = steadier, slower."));
+        row.place();
+        ch |= Knob("mk", "MAKEUP", &c.makeupDb, -12, 24, 0, Unit::DbSigned, Scale::Linear, row.style("Extra gain after compression (added on top of auto makeup when that is on)."));
+        row.place();
+        ch |= Knob("mix", "MIX", &c.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend of compressed and uncompressed signal (parallel compression)."));
+        const float tx = pc.Min.x + 8 * cell + 6 * s;
+        const float fh = ImGui::GetFrameHeight();
+        ImGui::SetCursorScreenPos(ImVec2(tx, pc.GetCenter().y - fh - 2 * s));
+        ch |= Toggle("Auto makeup", &c.autoMakeup, "Automatically restores about half of the level the compressor takes away.", toggleCol - 8 * s);
+        char b[48];
+        std::snprintf(b, sizeof(b), "total %+.1f dB", Compressor::effectiveMakeupDb(c));
+        ImGui::PushFont(fontSmall());
+        dl->AddText(ImVec2(tx + 4 * s, pc.GetCenter().y + 6 * s), col::textDim, b);
+        ImGui::PopFont();
+    }
+    {
+        const ImRect pr(ImVec2(area.Min.x + compW + gap, by), area.Max);
+        const ImRect pc = Panel(dl, pr, "LEVELER  ·  LIFTS QUIET SPEECH", col::boost);
+        setAccent(col::boost);
+        const float fh = ImGui::GetFrameHeight();
+        ImGui::SetCursorScreenPos(ImVec2(pc.Min.x + 2 * s, pc.GetCenter().y - fh - 2 * s));
+        ch |= Toggle("Leveler", &c.upEnabled, "Upward compression: speech between FLOOR and TARGET is lifted towards TARGET. Noise below FLOOR is never boosted.", toggleCol - 10 * s);
+        ImGui::PushFont(fontSmall());
+        dl->AddText(ImVec2(pc.Min.x + 6 * s, pc.GetCenter().y + 6 * s), lev ? col::boost : col::textFaint, lev ? "active" : "off");
+        ImGui::PopFont();
+        KnobRow row(ImRect(ImVec2(pc.Min.x + toggleCol, pc.Min.y), pc.Max), 4, cell / s);
+        ImGui::BeginDisabled(!lev);
+        row.place();
+        ch |= Knob("upthr", "TARGET", &c.upThresholdDb, -60, -6, -30, Unit::Db, Scale::Linear, row.style("Speech quieter than this is lifted towards it. Top edge of the leveling window."));
+        row.place();
+        ch |= Knob("upratio", "RATIO", &c.upRatio, 1, 8, 2, Unit::Ratio, Scale::Log, row.style("How much of the distance to TARGET is made up. 2:1 halves it."));
+        row.place();
+        ch |= Knob("maxboost", "MAX BOOST", &c.maxBoostDb, 0, 24, 12, Unit::Db, Scale::Linear, row.style("Upper limit for the lift, however quiet you get."));
+        row.place();
+        ch |= Knob("floor", "FLOOR", &c.floorDb, -80, -20, -50, Unit::Db, Scale::Linear,
+                   row.style("Anything below this is treated as background noise and never boosted. Set it a little above your noise."));
+        ImGui::EndDisabled();
+        setAccent(ac);
+    }
     if (ch) a.commit();
 }
 
@@ -654,99 +1280,64 @@ void colorView(App& a) {
     auto& sp = a.p.sat;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
-    header("COLOR", "Multiband saturation. Drag the crossovers, click a band to edit it.");
+    const ImRect area = contentArea();
+    const float gap = gapPx(), ctrlH = ctrlRowH();
+    const ImU32 ac = accent();
     bool ch = false;
-
-    // ---- toolbar: bands / oversampling / cpu
-    Caption("BANDS");
-    ImGui::SameLine();
-    if (ImGui::Button("-", ImVec2(24 * s, 0)) && sp.numBands > 1) { --sp.numBands; ch = true; }
-    ImGui::SameLine();
-    ImGui::Text("%d", sp.numBands);
-    ImGui::SameLine();
-    if (ImGui::Button("+", ImVec2(24 * s, 0)) && sp.numBands < kSatMaxBands) { ++sp.numBands; ch = true; }
-    ImGui::SameLine(0, 20 * s);
-    Caption("OVERSAMPLING");
-    ImGui::SameLine();
-    int os = sp.oversampling;
-    const char* osNames[] = {"Off", "2x", "4x"};
-    if (Segmented("os", &os, osNames, 3, 150 * s)) { sp.oversampling = os; ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reduces aliasing (harshness) from heavy drive. 2x adds ~0.65 ms latency.");
-    ImGui::SameLine(0, 20 * s);
-    ch |= PillToggle("Auto gain", &sp.autoGain);
-    ImGui::SameLine(0, 20 * s);
-    const float load = a.shared().tel.moduleLoad[kModColor].load(std::memory_order_relaxed) * 100.0f;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(toVec4(load > 1.0f ? col::warm : col::textDim), "CPU %.3f%% of one core  (%.3f%% per band)", load,
-                       load / std::max(1, sp.numBands));
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Cost grows with bands x oversampling. Benchmark (one modern desktop core):");
-        if (ImGui::BeginTable("cost", 5, ImGuiTableFlags_Borders)) {
-            const char* hdr[] = {"", "1 band", "2 bands", "3 bands", "6 bands"};
-            for (auto* h : hdr) ImGui::TableSetupColumn(h);
-            ImGui::TableHeadersRow();
-            const float t[3][4] = {{0.05f, 0.07f, 0.10f, 0.29f}, {0.13f, 0.17f, 0.25f, 0.66f}, {0.23f, 0.32f, 0.48f, 1.32f}};
-            for (int r = 0; r < 3; ++r) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(osNames[r]);
-                for (int c = 0; c < 4; ++c) {
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%.2f%%", t[r][c]);
-                }
-            }
-            ImGui::EndTable();
-        }
-        ImGui::TextUnformatted("While the gate is closed, Color sleeps and costs nothing.");
-        ImGui::EndTooltip();
-    }
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
     a.satBand = std::clamp(a.satBand, 0, sp.numBands - 1);
 
     // ---- band display
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float plotH = std::max(120.0f * s, avail.y - knobRowH() - 16 * s);
-    const float curveW = std::min(plotH, avail.x * 0.28f);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImRect r(p0, ImVec2(p0.x + avail.x - curveW - 10 * s, p0.y + plotH));
+    const float side = std::min(top.GetHeight() - PanelHeaderH() - 16 * s, top.GetWidth() * 0.3f);
+    const ImRect bandsR(top.Min, ImVec2(top.Max.x - side - 16 * s - gap, top.Max.y));
+    const ImRect r = Panel(dl, bandsR, "BANDS AND CROSSOVERS  ·  OUTPUT SPECTRUM");
+    ImGui::SetCursorScreenPos(r.Min);
     ImGui::InvisibleButton("##bands", r.GetSize());
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     const FreqAxis fx{r.Min.x, r.Max.x};
     const DbAxis spAx{r.Min.y, r.Max.y, -90.0f, 6.0f};
-    plotFrame(dl, r);
+    PlotFrame(dl, r);
     dl->PushClipRect(r.Min, r.Max, true);
-    // band regions
     float edges[kSatMaxBands + 1];
     edges[0] = fx.fmin;
     for (int k = 0; k < sp.numBands - 1; ++k) edges[k + 1] = sp.crossoverHz[k];
     edges[sp.numBands] = fx.fmax;
     for (int b = 0; b < sp.numBands; ++b) {
         const bool sel = b == a.satBand;
-        dl->AddRectFilled(ImVec2(fx.toX(edges[b]), r.Min.y), ImVec2(fx.toX(edges[b + 1]), r.Max.y),
-                          bandColor(b, sel ? 34 : sp.bands[b].enabled ? 16 : 5));
+        const int al = sel ? 52 : sp.bands[b].enabled ? 22 : 6;
+        dl->AddRectFilledMultiColor(ImVec2(fx.toX(edges[b]), r.Min.y), ImVec2(fx.toX(edges[b + 1]), r.Max.y), bandColor(b, al), bandColor(b, al), bandColor(b, al / 4),
+                                    bandColor(b, al / 4));
+        if (sel) dl->AddRectFilled(ImVec2(fx.toX(edges[b]), r.Min.y), ImVec2(fx.toX(edges[b + 1]), r.Min.y + 3 * s), bandColor(b));
     }
     drawFreqGrid(dl, fx, r.Min.y, r.Max.y, true);
-    std::vector<ImVec2> post;
+    static std::vector<ImVec2> post, pts;
+    post.clear();
     for (float x = r.Min.x; x < r.Max.x; x += 2.0f) post.emplace_back(x, spAx.toY(a.postSpec.levelDb(fx.toFreq(x), fx.toFreq(x + 2))));
-    dl->AddPolyline(post.data(), (int)post.size(), IM_COL32(220, 228, 240, 110), 0, 1.2f * s);
-    // labels
-    ImGui::PushFont(fontSmall());
+    dl->AddPolyline(post.data(), (int)post.size(), IM_COL32(226, 232, 242, 130), 0, 1.3f * s);
     for (int b = 0; b < sp.numBands; ++b) {
         const SatBand& sb = sp.bands[b];
         char t[48];
+        const float x0 = fx.toX(edges[b]) + 8 * s;
+        dl->PushClipRect(ImVec2(x0, r.Min.y), ImVec2(fx.toX(edges[b + 1]) - 4 * s, r.Max.y), true);
+        ImGui::PushFont(fontBold());
         std::snprintf(t, sizeof(t), "%d  %s", b + 1, sb.enabled ? toString((SatStyle)sb.style) : "off");
-        const float x0 = fx.toX(edges[b]) + 6 * s;
-        dl->AddText(ImVec2(x0, r.Min.y + 6 * s), bandColor(b), t);
-        std::snprintf(t, sizeof(t), "drive %+.1f dB", sb.driveDb);
-        dl->AddText(ImVec2(x0, r.Min.y + 22 * s), col::textDim, t);
+        dl->AddText(ImVec2(x0, r.Min.y + 9 * s), sb.enabled ? bandColor(b) : col::textFaint, t);
+        ImGui::PopFont();
+        ImGui::PushFont(fontSmall());
+        std::snprintf(t, sizeof(t), "drive %.1f dB", sb.driveDb);
+        dl->AddText(ImVec2(x0, r.Min.y + 29 * s), col::textDim, t);
+        std::snprintf(t, sizeof(t), "mix %.0f %%", sb.mix * 100.0f);
+        dl->AddText(ImVec2(x0, r.Min.y + 44 * s), col::textDim, t);
+        ImGui::PopFont();
+        dl->PopClipRect();
     }
-    ImGui::PopFont();
     // crossover handles
     static int drag = -1;
     const ImVec2 m = io.MousePos;
     int hot = -1;
-    for (int k = 0; k < sp.numBands - 1; ++k)
-        if (std::fabs(fx.toX(sp.crossoverHz[k]) - m.x) < 6 * s) hot = k;
+    if (hov)
+        for (int k = 0; k < sp.numBands - 1; ++k)
+            if (std::fabs(fx.toX(sp.crossoverHz[k]) - m.x) < 7 * s) hot = k;
     if (ImGui::IsItemActivated()) {
         drag = hov ? hot : -1;
         if (drag < 0 && hov) {
@@ -763,77 +1354,204 @@ void colorView(App& a) {
         sp.crossoverHz[drag] = std::clamp(fx.toFreq(m.x), lo, hi);
         ch = true;
     }
+    ImGui::PushFont(fontSmallBold());
     for (int k = 0; k < sp.numBands - 1; ++k) {
-        const float x = fx.toX(sp.crossoverHz[k]);
-        dl->AddLine(ImVec2(x, r.Min.y), ImVec2(x, r.Max.y), k == hot || k == drag ? col::white : IM_COL32(255, 255, 255, 120),
-                    (k == drag ? 2.5f : 1.5f) * s);
+        const float x = std::floor(fx.toX(sp.crossoverHz[k])) + 0.5f;
+        const bool hi = k == hot || k == drag;
+        dl->AddLine(ImVec2(x, r.Min.y), ImVec2(x, r.Max.y), hi ? col::white : IM_COL32(255, 255, 255, 140), (k == drag ? 2.5f : 1.5f) * s);
+        const ImRect gr(ImVec2(x - 6 * s, r.GetCenter().y - 11 * s), ImVec2(x + 6 * s, r.GetCenter().y + 11 * s));
+        dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : IM_COL32(200, 206, 218, 255), 3 * s);
+        for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), IM_COL32(10, 12, 16, 200));
         const std::string f = formatFreq(sp.crossoverHz[k]);
-        ImGui::PushFont(fontSmall());
-        dl->AddText(ImVec2(x + 4 * s, r.Max.y - 30 * s), col::text, f.c_str());
-        ImGui::PopFont();
+        const ImVec2 ts = ImGui::CalcTextSize(f.c_str());
+        const ImVec2 lp(x + 10 * s, r.GetCenter().y - ts.y * 0.5f);
+        dl->AddRectFilled(ImVec2(lp.x - 3 * s, lp.y - 1 * s), ImVec2(lp.x + ts.x + 3 * s, lp.y + ts.y + 1 * s), IM_COL32(9, 11, 14, 200), 2 * s);
+        dl->AddText(lp, col::text, f.c_str());
     }
+    ImGui::PopFont();
     dl->PopClipRect();
+    PlotFrameBorder(dl, r);
+    if (hov && drag < 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip(hot >= 0 ? "Drag to move this crossover" : "Click a band to edit it. Drag the white lines to move the crossovers.");
 
     // ---- transfer curve of the selected band
-    ImGui::SameLine(0, 10 * s);
-    const ImVec2 cp = ImGui::GetCursorScreenPos();
-    const ImRect cr(cp, ImVec2(cp.x + curveW, cp.y + plotH));
-    ImGui::Dummy(cr.GetSize());
-    plotFrame(dl, cr);
+    SatBand& sb = sp.bands[a.satBand];
+    const ImU32 bc = bandColor(a.satBand);
+    const ImRect curveR(ImVec2(bandsR.Max.x + gap, top.Min.y), top.Max);
+    char title[64];
+    std::snprintf(title, sizeof(title), "SATURATION CURVE  ·  BAND %d", a.satBand + 1);
+    const ImRect cc = Panel(dl, curveR, title, bc);
+    const float cs = std::min(cc.GetWidth(), cc.GetHeight());
+    const ImRect cr(ImVec2(cc.Min.x, cc.Min.y + std::floor((cc.GetHeight() - cs) * 0.5f)), ImVec2(cc.Min.x + cs, cc.Min.y + std::floor((cc.GetHeight() - cs) * 0.5f) + cs));
+    PlotFrame(dl, cr);
+    dl->PushClipRect(cr.Min, cr.Max, true);
     {
-        const SatBand& sb = sp.bands[a.satBand];
         const float drive = std::exp(sb.driveDb * 0.115129f);
         const float g = sp.autoGain ? Saturator::autoGainFor(sb) : 1.0f;
         auto X = [&](float v) { return cr.Min.x + (v + 1) * 0.5f * cr.GetWidth(); };
         auto Y = [&](float v) { return cr.Max.y - (std::clamp(v, -1.2f, 1.2f) / 1.2f + 1) * 0.5f * cr.GetHeight(); };
-        dl->AddLine(ImVec2(cr.Min.x, Y(0)), ImVec2(cr.Max.x, Y(0)), col::grid);
-        dl->AddLine(ImVec2(X(0), cr.Min.y), ImVec2(X(0), cr.Max.y), col::grid);
+        for (float v : {-0.5f, 0.5f}) {
+            dl->AddLine(ImVec2(cr.Min.x, Y(v)), ImVec2(cr.Max.x, Y(v)), col::grid);
+            dl->AddLine(ImVec2(X(v), cr.Min.y), ImVec2(X(v), cr.Max.y), col::grid);
+        }
+        dl->AddLine(ImVec2(cr.Min.x, Y(0)), ImVec2(cr.Max.x, Y(0)), col::gridStrong);
+        dl->AddLine(ImVec2(X(0), cr.Min.y), ImVec2(X(0), cr.Max.y), col::gridStrong);
         dl->AddLine(ImVec2(X(-1), Y(-1)), ImVec2(X(1), Y(1)), col::gridStrong);
-        std::vector<ImVec2> pts;
+        pts.clear();
         const float off = Saturator::shape((SatStyle)sb.style, 0.0f, sb.bias);
         for (int i = 0; i <= 120; ++i) {
-            const float v = -1.0f + 2.0f * i / 120.0f;
+            const float v = -1.0f + 2.0f * (float)i / 120.0f;
             const float y = (Saturator::shape((SatStyle)sb.style, v * drive, sb.bias) - off) * g;
             pts.emplace_back(X(v), Y(v + (y - v) * sb.mix));
         }
-        dl->AddPolyline(pts.data(), (int)pts.size(), bandColor(a.satBand), 0, 2.2f * s);
-        ImGui::PushFont(fontSmall());
-        dl->AddText(ImVec2(cr.Min.x + 6 * s, cr.Min.y + 4 * s), col::textDim, "transfer curve");
+        if (sb.enabled) dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(bc, 60), 0, 6.0f * s);
+        dl->AddPolyline(pts.data(), (int)pts.size(), sb.enabled ? bc : col::textDim, 0, 2.2f * s);
+        ImGui::PushFont(fontTiny());
+        dl->AddText(ImVec2(cr.Max.x - ImGui::CalcTextSize("in").x - 5 * s, Y(0) + 2 * s), col::textFaint, "in");
+        dl->AddText(ImVec2(X(0) + 4 * s, cr.Min.y + 4 * s), col::textFaint, "out");
+        dl->AddText(ImVec2(cr.Min.x + 5 * s, cr.Max.y - 15 * s), col::textFaint, "diagonal = clean");
         ImGui::PopFont();
     }
+    dl->PopClipRect();
+    PlotFrameBorder(dl, cr);
 
-    // ---- band + global controls
-    ImGui::Spacing();
-    SatBand& sb = sp.bands[a.satBand];
-    const ImU32 bc = bandColor(a.satBand);
-    ImGui::BeginGroup();
-    ImGui::PushFont(fontBold());
-    ImGui::TextColored(toVec4(bc), "BAND %d", a.satBand + 1);
-    ImGui::PopFont();
-    ch |= PowerButton("bandon", &sb.enabled, ImGui::GetFrameHeight());
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(120 * s);
-    if (ImGui::BeginCombo("##style", toString((SatStyle)sb.style))) {
-        for (int t = 0; t < (int)SatStyle::Count; ++t)
-            if (ImGui::Selectable(toString((SatStyle)t), sb.style == t)) { sb.style = t; ch = true; }
-        ImGui::EndCombo();
+    // ---- controls
+    const float by = top.Max.y + gap;
+    float bx = area.Min.x;
+    const float fh = ImGui::GetFrameHeight();
+    // knob cell shrinks on narrow windows so the third panel always keeps room for its controls
+    const float kc = std::clamp((area.GetWidth() / s - 2 * 8.0f - 170.0f - 118.0f - 32.0f - 270.0f) / 6.0f, 62.0f, 84.0f);
+    {
+        const float colW = std::floor(170 * s);
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + colW + knobPanelW(4, kc), area.Max.y));
+        std::snprintf(title, sizeof(title), "BAND %d", a.satBand + 1);
+        const ImRect c = Panel(dl, pr, title, bc);
+        setAccent(bc);
+        const float y0 = c.Min.y + std::floor((c.GetHeight() - 2 * fh - 10 * s) * 0.5f);
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, y0));
+        ch |= PowerButton("bandon", &sb.enabled, fh, bc);
+        ImGui::PushFont(fontSmall());
+        dl->AddText(ImVec2(c.Min.x + fh + 10 * s, y0 + (fh - ImGui::GetFontSize()) * 0.5f), sb.enabled ? col::text : col::textDim,
+                    sb.enabled ? "Saturating" : "Clean (passes through)");
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, y0 + fh + 10 * s));
+        if (ComboBegin("##style", toString((SatStyle)sb.style), colW - 14 * s)) {
+            for (int t = 0; t < (int)SatStyle::Count; ++t)
+                if (ImGui::Selectable(toString((SatStyle)t), sb.style == t)) {
+                    sb.style = t;
+                    ch = true;
+                }
+            ImGui::EndCombo();
+        }
+        Tip("The character of the saturation. Warm Tube and Tape are subtle; Tube Drive, Hard Clip and Foldback get aggressive.");
+        KnobRow row(ImRect(ImVec2(c.Min.x + colW, c.Min.y), c.Max), 4, kc);
+        ImGui::BeginDisabled(!sb.enabled);
+        row.place();
+        ch |= Knob("drive", "DRIVE", &sb.driveDb, 0, 36, defaultVoiceParams().sat.bands[a.satBand].driveDb, Unit::Db, Scale::Linear,
+                   row.style("How hard this band is pushed into the shaper. More drive = more harmonics.", bc));
+        row.place();
+        ch |= Knob("bias", "BIAS", &sb.bias, -1, 1, 0, Unit::Bipolar, Scale::Linear, row.style("Asymmetry: adds even harmonics (a 'tube-like' thickness).", bc));
+        row.place();
+        ch |= Knob("bmix", "BAND MIX", &sb.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend between the clean and the saturated band.", bc));
+        row.place();
+        ch |= Knob("bout", "BAND LEVEL", &sb.outputDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, row.style("Level of this band after saturation.", bc));
+        ImGui::EndDisabled();
+        setAccent(ac);
+        bx = pr.Max.x + gap;
     }
-    ImGui::EndGroup();
-    ImGui::SameLine(0, 12 * s);
-    ch |= Knob("drive", "DRIVE", &sb.driveDb, 0, 36, 6, "%.1f dB", Scale::Linear, bc);
-    ImGui::SameLine();
-    ch |= Knob("bias", "BIAS", &sb.bias, -1, 1, 0, "%+.2f", Scale::Linear, bc);
-    ImGui::SameLine();
-    float bm = sb.mix * 100.0f;
-    if (Knob("bmix", "BAND MIX", &bm, 0, 100, 100, "%.0f %%", Scale::Linear, bc)) { sb.mix = bm / 100.0f; ch = true; }
-    ImGui::SameLine();
-    ch |= Knob("bout", "BAND LEVEL", &sb.outputDb, -24, 12, 0, "%+.1f dB", Scale::Linear, bc);
-    ImGui::SameLine(0, 30 * s);
-    float gm = sp.mix * 100.0f;
-    if (Knob("gmix", "MIX", &gm, 0, 100, 100, "%.0f %%")) { sp.mix = gm / 100.0f; ch = true; }
-    ImGui::SameLine();
-    ch |= Knob("gout", "OUTPUT", &sp.outputDb, -24, 12, 0, "%+.1f dB");
-    if (ch) a.commit();
+    {
+        const float colW = std::floor(118 * s);
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + colW + knobPanelW(2, kc), area.Max.y));
+        const ImRect c = Panel(dl, pr, "ALL BANDS");
+        KnobRow row(c, 2, kc);
+        row.x = c.Min.x;
+        row.place();
+        ch |= Knob("gmix", "MIX", &sp.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend between the unprocessed signal and the whole Color module."));
+        row.place();
+        ch |= Knob("gout", "OUTPUT", &sp.outputDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, row.style("Level after the Color module."));
+        ImGui::SetCursorScreenPos(ImVec2(c.Max.x - colW + 4 * s, c.GetCenter().y - fh * 0.5f));
+        ch |= Toggle("Auto gain", &sp.autoGain, "Compensates the loudness change that drive causes, so you can judge the tone instead of the volume.", colW - 6 * s);
+        bx = pr.Max.x + gap;
+    }
+    if (area.Max.x - bx > 150 * s) {
+        const ImRect pr(ImVec2(bx, by), area.Max);
+        const ImRect c = Panel(dl, pr, "SPLIT AND QUALITY");
+        const float labelW = 96 * s;
+        const float rowH = fh + 9 * s;
+        float y = c.Min.y + std::floor((c.GetHeight() - 3 * rowH + 9 * s) * 0.5f);
+        auto label = [&](const char* t) {
+            ImGui::PushFont(fontSmallBold());
+            dl->AddText(ImVec2(c.Min.x + 2 * s, y + (fh - ImGui::GetFontSize()) * 0.5f), col::textDim, t);
+            ImGui::PopFont();
+        };
+        label("BANDS");
+        IconButtonStyle st;
+        st.size = fh;
+        st.enabled = sp.numBands > 1;
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y));
+        if (IconButton("##less", Icon::Minus, "Fewer bands", st)) {
+            --sp.numBands;
+            ch = true;
+        }
+        const ImRect nb(ImVec2(c.Min.x + labelW + fh + 4 * s, y), ImVec2(c.Min.x + labelW + fh + 4 * s + 40 * s, y + fh));
+        PlotFrame(dl, nb);
+        PlotFrameBorder(dl, nb);
+        char t[8];
+        std::snprintf(t, sizeof(t), "%d", sp.numBands);
+        ImGui::PushFont(fontBold());
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(std::floor(nb.GetCenter().x - ts.x * 0.5f), std::floor(nb.GetCenter().y - ts.y * 0.5f)), col::white, t);
+        ImGui::PopFont();
+        st.enabled = sp.numBands < kSatMaxBands;
+        ImGui::SetCursorScreenPos(ImVec2(nb.Max.x + 4 * s, y));
+        if (IconButton("##more", Icon::Plus, "More bands (up to 6). Each band costs CPU.", st)) {
+            ++sp.numBands;
+            ch = true;
+        }
+        y += rowH;
+        label("OVERSAMPLING");
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y));
+        int os = sp.oversampling;
+        const char* osNames[] = {"Off", "2x", "4x"};
+        if (Segmented("os", &os, osNames, 3, std::min(160 * s, c.GetWidth() - labelW))) {
+            sp.oversampling = os;
+            ch = true;
+        }
+        Tip("Reduces aliasing (harshness) from heavy drive. 2x adds about 0.65 ms of latency; 4x costs roughly twice the CPU of 2x.");
+        y += rowH;
+        label("CPU");
+        const float load = a.shared().tel.moduleLoad[kModColor].load(std::memory_order_relaxed) * 100.0f;
+        char cpu[64];
+        std::snprintf(cpu, sizeof(cpu), "%.3f %% of one core", load);
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y + (fh - ImGui::GetFontSize()) * 0.5f));
+        ImGui::TextColored(toVec4(load > 1.0f ? col::warm : col::text), "%s", cpu);
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted("Cost grows with bands x oversampling. Benchmark (one modern desktop core):");
+            if (ImGui::BeginTable("cost", 5, ImGuiTableFlags_Borders)) {
+                const char* hdr[] = {"", "1 band", "2 bands", "3 bands", "6 bands"};
+                for (auto* h : hdr) ImGui::TableSetupColumn(h);
+                ImGui::TableHeadersRow();
+                const float tb[3][4] = {{0.05f, 0.07f, 0.10f, 0.29f}, {0.13f, 0.17f, 0.25f, 0.66f}, {0.23f, 0.32f, 0.48f, 1.32f}};
+                for (int rr = 0; rr < 3; ++rr) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(osNames[rr]);
+                    for (int k = 0; k < 4; ++k) {
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.2f%%", tb[rr][k]);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::TextUnformatted("While the gate is closed, Color sleeps and costs nothing.");
+            ImGui::EndTooltip();
+        }
+    }
+    if (ch) {
+        a.satBand = std::clamp(a.satBand, 0, sp.numBands - 1);
+        a.commit();
+    }
 }
 
 // =================================================================== OUTPUT
@@ -841,33 +1559,80 @@ void colorView(App& a) {
 void outputView(App& a) {
     const float s = S();
     auto& o = a.p.output;
-    header("OUTPUT", nullptr);
-    ImGui::Spacing();
-    HMeter(a.outDb, a.outHold, ImVec2(ImGui::GetContentRegionAvail().x, 20 * s));
-    ImGui::Text("Peak %.1f dBFS", a.outHold);
-    ImGui::Spacing();
-    bool ch = Knob("gain", "GAIN", &o.gainDb, -24, 12, 0, "%+.1f dB");
-    ImGui::SameLine(0, 20 * s);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 18 * s));
-    ch |= PillToggle("Soft clip (safety)", &o.softClip);
-    ImGui::EndGroup();
-    if (ch) a.commit();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImRect area = contentArea();
+    const float gap = gapPx();
+    const float topH = std::floor(170 * s);
+    const float masterW = std::floor(250 * s);
+    bool ch = false;
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    Caption("HOW TO USE THE PROCESSED MIC");
-    ImGui::TextWrapped(
-        "Set SEND TO (top bar) to a virtual input, e.g. \"Voicemeeter Input (VAIO)\" or \"CABLE Input\". "
-        "Apps then pick the matching virtual output as their microphone (e.g. \"Voicemeeter Out B1\" or \"CABLE Output\"). "
-        "To just listen to yourself, choose your headphones instead.");
-    ImGui::Spacing();
-    ImGui::TextWrapped(
-        "Coming next: the GibAudio APO, which processes the mic inside Windows itself (like Equalizer APO), "
-        "so no virtual cable is needed and latency drops to the audio engine's own buffer.");
-    ImGui::Spacing();
-    ImGui::TextDisabled("DSP latency %.2f ms  ·  estimated end-to-end %.1f ms", a.shared().tel.latencyMs.load(), a.status.estLatencyMs);
+    // ---- level
+    const ImRect lvR(area.Min, ImVec2(area.Max.x - masterW - gap, area.Min.y + topH));
+    const ImRect c = Panel(dl, lvR, "OUTPUT LEVEL  ·  WHAT YOUR LISTENERS GET");
+    {
+        const float readW = 150 * s;
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, c.Min.y + 12 * s));
+        HMeter(a.outDb, a.outHold, ImVec2(c.GetWidth() - readW - 12 * s, 62 * s), true);
+        const ImRect rd(ImVec2(c.Max.x - readW, c.Min.y + 12 * s), ImVec2(c.Max.x - 2 * s, c.Min.y + 12 * s + 44 * s));
+        PlotFrame(dl, rd);
+        PlotFrameBorder(dl, rd);
+        char b[24];
+        if (a.outHold > -99.0f) std::snprintf(b, sizeof(b), "%.1f", a.outHold);
+        else std::snprintf(b, sizeof(b), "-inf");
+        ImGui::PushFont(fontBig());
+        const ImVec2 ts = ImGui::CalcTextSize(b);
+        const ImU32 pc = a.outHold > -0.3f ? col::closed : a.outHold > -6.0f ? IM_COL32(242, 204, 82, 255) : col::open;
+        dl->AddText(ImVec2(std::floor(rd.GetCenter().x - ts.x * 0.5f - 14 * s), std::floor(rd.GetCenter().y - ts.y * 0.5f)), pc, b);
+        ImGui::PopFont();
+        dl->AddText(ImVec2(std::floor(rd.GetCenter().x + ts.x * 0.5f - 8 * s), rd.GetCenter().y - 2 * s), col::textDim, "dB");
+        ImGui::PushFont(fontTiny());
+        const char* cap = "PEAK (dBFS)";
+        dl->AddText(ImVec2(std::floor(rd.GetCenter().x - ImGui::CalcTextSize(cap).x * 0.5f), rd.Max.y + 5 * s), col::textDim, cap);
+        ImGui::PopFont();
+        ImGui::PushFont(fontSmall());
+        const char* advice = a.outHold > -0.3f   ? "Clipping: turn GAIN down."
+                             : a.outHold > -3.0f ? "Hot. A little lower leaves headroom for loud moments."
+                             : a.outHold > -14.0f ? "Good level."
+                             : a.outHold > -99.0f ? "Quiet. Raise GAIN (or the compressor's makeup) until peaks reach about -6 dB." : "No signal.";
+        dl->AddText(ImVec2(c.Min.x + 4 * s, c.Min.y + 86 * s), a.outHold > -0.3f ? col::closed : col::textDim, advice);
+        ImGui::PopFont();
+    }
+
+    // ---- master
+    const ImRect mR(ImVec2(lvR.Max.x + gap, area.Min.y), ImVec2(area.Max.x, area.Min.y + topH));
+    const ImRect t = Panel(dl, mR, "MASTER");
+    {
+        KnobStyle ks;
+        ks.diameter = 60.0f;
+        ks.width = 110.0f;
+        ks.tip = "Final level. Aim for peaks around -6 dB on the OUT meter.";
+        const ImVec2 ksz = KnobSize(ks);
+        ImGui::SetCursorScreenPos(ImVec2(t.Min.x + 2 * s, t.Min.y + std::floor((t.GetHeight() - ksz.y) * 0.5f)));
+        ch |= Knob("gain", "GAIN", &o.gainDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, ks);
+        ImGui::SetCursorScreenPos(ImVec2(t.Min.x + ksz.x + 8 * s, t.GetCenter().y - ImGui::GetFrameHeight() * 0.5f));
+        ch |= Toggle("Soft clip", &o.softClip, "Safety net: rounds off anything that would exceed 0 dBFS instead of letting it distort harshly. Leave it on.",
+                     t.Max.x - (t.Min.x + ksz.x + 8 * s) - 2 * s);
+    }
+
+    // ---- scope + routing help
+    const float helpW = std::floor(std::min(400 * s, area.GetWidth() * 0.36f));
+    const ImRect scR(ImVec2(area.Min.x, area.Min.y + topH + gap), ImVec2(area.Max.x - helpW - gap, area.Max.y));
+    const ImRect sc = Panel(dl, scR, "WAVEFORM  ·  FINAL OUTPUT");
+    drawScope(dl, sc, a.shared().postScope, accent(220), a.sampleRate());
+
+    const ImRect hR(ImVec2(scR.Max.x + gap, scR.Min.y), area.Max);
+    const ImRect hc = Panel(dl, hR, "USING THE PROCESSED MIC IN OTHER APPS");
+    char text[900];
+    std::snprintf(text, sizeof(text),
+                  "1. In the bottom bar, set SEND TO to a virtual input, for example \"CABLE Input\" (VB-Cable) or \"Voicemeeter Input (VAIO)\".\n\n"
+                  "2. In Discord, OBS or your game, choose the matching virtual output as the microphone: \"CABLE Output\" or \"Voicemeeter Out B1\".\n\n"
+                  "To just hear yourself, send to your headphones instead.\n\n"
+                  "Latency now: DSP %.2f ms, about %.1f ms end to end.\n\n"
+                  "Coming next: the GibAudio APO processes the mic inside Windows itself, so no virtual cable is needed.",
+                  a.shared().tel.latencyMs.load(), a.status.estLatencyMs);
+    panelText(hc, text);
+
+    if (ch) a.commit();
 }
 
 } // namespace gib::ui

@@ -1,6 +1,8 @@
 #include "host/ApoClient.h"
 
 #include <windows.h>
+#include <audioclient.h>
+#include <mmdeviceapi.h>
 
 #include <algorithm>
 #include <cstring>
@@ -71,8 +73,54 @@ std::vector<ApoEndpoint> findApoEndpoints() {
 }
 
 bool ApoLink::connect(const std::wstring& guid) {
-    guid_ = endpointGuid(guid);
+    const std::wstring g = endpointGuid(guid);
+    if (g != guid_) setMonitor(false);
+    guid_ = g;
+    lastHash_ = 0;   // push the UI's params on the next publish()
     return section_.open(guid_);
+}
+
+void ApoLink::setMonitor(bool on) {
+    if (!on || guid_.empty()) {
+        if (auto* ac = static_cast<IAudioClient*>(client_)) {
+            ac->Stop();
+            ac->Release();
+        }
+        if (auto* cc = static_cast<IAudioCaptureClient*>(capture_)) cc->Release();
+        client_ = capture_ = nullptr;
+        return;
+    }
+    if (capture_) return;
+    IMMDeviceEnumerator* en = nullptr;
+    IMMDevice* dev = nullptr;
+    IAudioClient* ac = nullptr;
+    IAudioCaptureClient* cc = nullptr;
+    WAVEFORMATEX* wf = nullptr;
+    const std::wstring id = L"{0.0.1.00000000}." + guid_;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)) &&
+        SUCCEEDED(en->GetDevice(id.c_str(), &dev)) &&
+        SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&ac)) && SUCCEEDED(ac->GetMixFormat(&wf)) &&
+        SUCCEEDED(ac->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000 /* 100 ms */, 0, wf, nullptr)) &&
+        SUCCEEDED(ac->GetService(__uuidof(IAudioCaptureClient), (void**)&cc)) && SUCCEEDED(ac->Start())) {
+        client_ = ac;
+        capture_ = cc;
+        ac = nullptr;
+        cc = nullptr;
+    }
+    if (wf) CoTaskMemFree(wf);
+    if (cc) cc->Release();
+    if (ac) ac->Release();
+    if (dev) dev->Release();
+    if (en) en->Release();
+}
+
+void ApoLink::pump() {
+    auto* cc = static_cast<IAudioCaptureClient*>(capture_);
+    if (!cc) return;
+    BYTE* data;
+    UINT32 n;
+    DWORD flags;
+    for (int i = 0; i < 64 && cc->GetBuffer(&data, &n, &flags, nullptr, nullptr) == S_OK; ++i) cc->ReleaseBuffer(n);
 }
 
 bool ApoLink::processing() const {

@@ -35,7 +35,18 @@ public:
     void publish(const VoiceParams& p);
     void flush();   // write the .ini now if dirty
 
+    // While the UI is visible it records from the mic itself (shared mode, data
+    // discarded) so the APO runs and meters/scopes work even if no other app is
+    // recording. pump() drains that stream; call it every UI frame.
+    void setMonitor(bool on);
+    void pump();
+    bool monitoring() const { return capture_ != nullptr; }
+
+    ~ApoLink() { setMonitor(false); flush(); }
+
 private:
+    void* client_ = nullptr;    // IAudioClient*
+    void* capture_ = nullptr;   // IAudioCaptureClient*
     SharedSection section_;
     std::wstring guid_;
     bool dirty_ = false;

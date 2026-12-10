@@ -39,6 +39,8 @@ struct KnobStyle {
 bool Knob(const char* id, const char* label, float* v, float vmin, float vmax, float def, Unit unit,
           Scale scale = Scale::Linear, const KnobStyle& style = {});
 ImVec2 KnobSize(const KnobStyle& style = {});   // scaled px
+// Screenshot aid (--ui-open knobedit): the next knob drawn with this caption opens its value box for typing.
+void DebugEditKnob(const char* label);
 
 // ---- icons (drawn with ImDrawList; no icon font needed)
 enum class Icon { None, Power, Undo, Redo, Reset, Save, Prev, Next, Help, Learn, ChevronDown, Plus, Minus, Warning, Check, Bolt };
@@ -57,7 +59,9 @@ bool PowerButton(const char* id, int32_t* on, float size = 0.0f, ImU32 color = 0
 // Button with an LED that shows an on/off option. Returns true when toggled.
 bool Toggle(const char* label, int32_t* on, const char* tip = nullptr, float width = 0.0f);
 // Raised text button with an optional icon.
-bool Button(const char* label, Icon icon = Icon::None, const char* tip = nullptr, float width = 0.0f, bool primary = false);
+bool TextButton(const char* label, Icon icon = Icon::None, const char* tip = nullptr, float width = 0.0f, bool primary = false);
+// Themed combo box (chevron instead of ImGui's arrow button). Pair with ImGui::EndCombo() when it returns true.
+bool ComboBegin(const char* id, const char* preview, float width);
 // Segmented selector (one joined control). Returns true when changed.
 bool Segmented(const char* id, int* value, const char* const* labels, int count, float width = 0.0f);
 
@@ -75,6 +79,9 @@ void Tip(const char* text, bool delay = true);
 void GradRect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 top, ImU32 bottom, float rounding = 0.0f, ImDrawFlags flags = 0);
 // Titled sub-panel (header strip + body). Returns the content rect inside it.
 ImRect Panel(ImDrawList* dl, const ImRect& r, const char* title, ImU32 accentColor = 0);
+// Legend entries in a panel's header strip, right-aligned. Call once per entry, right to left;
+// `x` starts at the panel's right edge and is moved left.
+void PanelLegend(ImDrawList* dl, const ImRect& panel, float& x, ImU32 color, const char* text);
 float PanelHeaderH();
 // Recessed display background for plots and meters.
 void PlotFrame(ImDrawList* dl, const ImRect& r);
