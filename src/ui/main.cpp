@@ -6,12 +6,12 @@
 //
 // Command line:
 //   --demo                 use the synthetic voice instead of a microphone
-//   --module <name>        start on input|denoise|gate|eq|comp|color|output
+//   --module <name>        start on input|denoise|gate|ai|eq|comp|drive (or color)|output
 //   --snapshot <file.png>  render ~2 s with demo input, save a PNG, exit (no settings touched)
 //   --live                 with --snapshot: use the real default mic instead of the demo
 //   --set key=value        override a parameter (see settings.ini keys), repeatable
 //   --learn                start a noise-profile capture right away (for screenshots of the Denoise view)
-//   --ui-open <what>       with --snapshot: open something first: chainpresets | presets | save | resetall | knobedit
+//   --ui-open <what>       with --snapshot: open something first: chainpresets | presets | save | resetall | knobedit | styles
 //                          (append -tag to the preset ones for the "By tag" grouping)
 //   --size <W>x<H>         initial window size in unscaled pixels (default 1440x880)
 //   --selftest <log.txt>   run the undo/redo/reset/preset/value-parsing checks, write a log, exit (code 0 = all passed)
@@ -288,6 +288,7 @@ int moduleFromName(const std::wstring& n) {
     static_assert(std::size(names) == gib::kNumModules);
     for (int i = 0; i < gib::kNumModules; ++i)
         if (n == names[i]) return i;
+    if (n == L"drive") return gib::kModColor;   // the module's display name
     return gib::kModGate;
 }
 

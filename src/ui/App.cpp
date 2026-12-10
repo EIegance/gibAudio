@@ -105,10 +105,14 @@ const ModuleInfo kModules[kNumModules] = {
      "Leveler: speech between FLOOR and TARGET is lifted towards TARGET, by at most MAX BOOST. "
      "Anything below FLOOR is treated as background noise and never boosted. Drag the two handles on the gain map.\n\n"
      "The history shows your level and, in the strip below it, the gain being applied: orange = reduction, blue = boost."},
-    {"COLOR", "COLOR", "Multiband saturation: adds warmth, presence or grit, per frequency band.",
-     "Choose how many bands to split into, drag the crossover lines, click a band to edit it.\n"
-     "DRIVE pushes the band into the selected saturation style; BIAS adds even harmonics; BAND MIX blends it with the clean band.\n\n"
-     "Oversampling reduces harshness (aliasing) at high drive and costs CPU. Color sleeps while the gate is closed."},
+    {"DRIVE", "DRIVE", "Multiband distortion and saturation: from a little warmth to radio, fuzz and robot voices, per frequency band.",
+     "Click the style button to choose from 27 styles in 7 families; the arrows step through them. DRIVE sets how much.\n"
+     "TONE tilts the result darker or brighter, BIAS adds even harmonics, DYNAMICS lets your level change the drive, "
+     "FEEDBACK adds a tuned ring, BAND MIX blends with the clean band.\n"
+     "Split into up to 6 bands (drag the crossover lines, click a band to edit it) to treat lows, mids and highs differently.\n"
+     "MODULATION: give a band an LFO or ENV amount and its drive, tone, mix or level moves by itself or with your voice.\n\n"
+     "CPU is shown per band and in total. Oversampling removes harshness at high drive and costs CPU and a little latency. "
+     "Drive sleeps while the gate is closed."},
     {"OUTPUT", "OUTPUT", "Final level and safety clipper, then on to the device chosen in SEND TO.",
      "Set GAIN so the OUT meter peaks around -6 dB. Soft clip catches anything that would exceed 0 dB.\n\n"
      "To use the processed mic in other apps, set SEND TO (bottom bar) to a virtual cable such as VB-Cable or Voicemeeter, "
@@ -118,7 +122,7 @@ const ModuleInfo kModules[kNumModules] = {
 // "gate.threshold" -> "Gate threshold", "eq.band3.gain" -> "EQ band3 gain"
 std::string prettyKey(const std::string& key) {
     static const char* const from[] = {"input.", "denoise.", "gate.", "eq.", "comp.up.", "comp.", "color.", "output."};
-    static const char* const to[] = {"Input ", "Denoise ", "Gate ", "EQ ", "Leveler ", "Compressor ", "Color ", "Output "};
+    static const char* const to[] = {"Input ", "Denoise ", "Gate ", "EQ ", "Leveler ", "Compressor ", "Drive ", "Output "};
     std::string out = key;
     for (size_t i = 0; i < sizeof(from) / sizeof(from[0]); ++i)
         if (key.compare(0, std::strlen(from[i]), from[i]) == 0) {
@@ -1210,7 +1214,7 @@ void App::topBar(float height) {
     ImGui::SetCursorScreenPos(ImVec2(x, cy));
     IconButton("##help", Icon::Help,
                "gibAudio processes your mic through the chain below, left to right:\n"
-               "Input > Denoise > Gate > EQ > Compressor > Color > Output.\n\n"
+               "Input > Denoise > Gate > EQ > Compressor > Drive > Output.\n\n"
                "Click a module to edit it. Its power button turns it on or off.\n\n"
                "Knobs: drag up/down, or use the mouse wheel. Hold Shift for fine steps.\n"
                "Click the value under a knob to type it (1.2k, -3 db, 50%). Enter or clicking away applies, Esc cancels.\n"

@@ -1,4 +1,5 @@
 #include "engine/ParamsIO.h"
+#include "dsp/Saturator.h"
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -26,17 +27,7 @@ const char* toString(EqType t) {
     }
 }
 
-const char* toString(SatStyle s) {
-    switch (s) {
-    case SatStyle::WarmTube: return "Warm Tube";
-    case SatStyle::Tape: return "Tape";
-    case SatStyle::TubeDrive: return "Tube Drive";
-    case SatStyle::SoftClip: return "Soft Clip";
-    case SatStyle::HardClip: return "Hard Clip";
-    case SatStyle::Foldback: return "Foldback";
-    default: return "?";
-    }
-}
+const char* toString(SatStyle s) { return (int)s >= 0 && (int)s < (int)SatStyle::Count ? satStyleInfo(s).name : "?"; }
 
 namespace {
 
@@ -106,6 +97,10 @@ template <typename V> void visit(VoiceParams& p, V&& v) {
     v("color.autogain", p.sat.autoGain);
     v("color.mix", p.sat.mix);
     v("color.output", p.sat.outputDb);
+    v("color.lfo.rate", p.sat.lfoRateHz);
+    v("color.lfo.shape", p.sat.lfoShape);
+    v("color.env.attack", p.sat.envAttackMs);
+    v("color.env.release", p.sat.envReleaseMs);
     for (int i = 0; i < kSatMaxBands - 1; ++i) v("color.xover" + std::to_string(i + 1), p.sat.crossoverHz[i]);
     for (int i = 0; i < kSatMaxBands; ++i) {
         const std::string k = "color.band" + std::to_string(i + 1) + ".";
@@ -116,6 +111,15 @@ template <typename V> void visit(VoiceParams& p, V&& v) {
         v(k + "bias", b.bias);
         v(k + "mix", b.mix);
         v(k + "output", b.outputDb);
+        v(k + "tone", b.tone);
+        v(k + "dynamics", b.dynamics);
+        v(k + "feedback", b.feedback);
+        v(k + "fbfreq", b.feedbackHz);
+        static const char* const target[kSatModTargets] = {"drive", "tone", "mix", "level"};
+        for (int t = 0; t < kSatModTargets; ++t) {
+            v(k + "lfo." + target[t], b.lfoDepth[t]);
+            v(k + "env." + target[t], b.envDepth[t]);
+        }
     }
 
     v("output.gain", p.output.gainDb);

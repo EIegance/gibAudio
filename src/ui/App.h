@@ -31,7 +31,7 @@ public:
         int module = kModGate;      // initially selected module
         std::string overrides;      // "key = value" lines applied after loading (--set)
         bool learnAtStart = false;  // --learn: start a noise-profile capture right away (screenshots)
-        std::string debugOpen;      // --ui-open (screenshots): chainpresets | presets | save | resetall | knobedit
+        std::string debugOpen;      // --ui-open (screenshots): chainpresets | presets | save | resetall | knobedit | styles | band2
         bool apo = false;           // --apo: control the installed APO instead of the local engine
     };
 
@@ -89,6 +89,8 @@ public:
     float rawEnergy[2] = {0, 0};    // slow average for channel auto-detect
     int module = kModGate;
     int eqBand = 0, satBand = 0;
+    // Screenshots: true on the frame where --ui-open <what> should open its popup.
+    bool debugOpenNow(const char* what) const { return frameNo_ == 10 && opt_.debugOpen == what; }
 
     // ---- playback EQ page (PlaybackView.cpp)
     PlaybackParams pb = defaultPlaybackParams();

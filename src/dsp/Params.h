@@ -6,7 +6,7 @@
 
 namespace gib {
 
-constexpr uint32_t kParamsSchema = 4;
+constexpr uint32_t kParamsSchema = 5;
 
 enum class ChannelMode : int32_t { MonoLeft = 0, MonoRight, MonoSum, Count };
 
@@ -97,7 +97,20 @@ struct AiDenoiseParams {
     float strength = 1.0f;        // 0..1: mix of the cleaned and the original voice (1 = fully cleaned)
     float reserved[2] = {};
 };
-enum class SatStyle : int32_t { WarmTube = 0, Tape, TubeDrive, SoftClip, HardClip, Foldback, Count };
+// Distortion styles of the Drive module. Values are stored in presets and settings:
+// never renumber, only append. Names, families and descriptions: satStyleInfo() in Saturator.h.
+enum class SatStyle : int32_t {
+    WarmTube = 0, Tape, TubeDrive, SoftClip, HardClip, Foldback,   // 0-5: the original six
+    CleanTube, BrokenTube, WarmTape, WornTape, SoftIron, HeavyIron,
+    CleanAmp, CrunchAmp, LeadAmp, Fuzz, DiodeClip,
+    HalfRectify, Octave, Exciter,
+    BitCrush, RateCrush, Radio, Telephone, Megaphone, BrokenSpeaker, Robot,
+    Count
+};
+
+// What the LFO and the envelope follower can move, per band.
+enum SatModTarget : int32_t { kSatModDrive = 0, kSatModTone, kSatModMix, kSatModLevel, kSatModTargets };
+enum class SatLfoShape : int32_t { Sine = 0, Triangle, Square, Random, Count };
 
 struct SatBand {
     int32_t style = (int32_t)SatStyle::WarmTube;
@@ -106,6 +119,12 @@ struct SatBand {
     float mix = 1.0f;             // 0..1
     float outputDb = 0.0f;
     int32_t enabled = 1;          // disabled band passes clean (still split/summed)
+    float tone = 0.0f;            // -1..1 tilt after the shaper: dark .. bright (+-6 dB around the band's centre)
+    float dynamics = 0.0f;        // -1..1: <0 drive follows the level (quiet stays clean), >0 drive works against it (evens out)
+    float feedback = 0.0f;        // 0..1: shaped signal fed back into the drive stage (a tuned resonance)
+    float feedbackHz = 400.0f;    // 40..4000: pitch of that resonance
+    float lfoDepth[kSatModTargets] = {0.0f, 0.0f, 0.0f, 0.0f};   // -1..1 each: drive +-18 dB, tone +-1, mix +-100 %, level +-12 dB
+    float envDepth[kSatModTargets] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 constexpr int kSatMaxBands = 6;
@@ -119,6 +138,11 @@ struct SatParams {
     int32_t autoGain = 1;
     float mix = 1.0f;
     float outputDb = 0.0f;
+    // Modulation sources (one of each for the whole module; depths are per band).
+    float lfoRateHz = 2.0f;       // 0.05..20
+    int32_t lfoShape = (int32_t)SatLfoShape::Sine;
+    float envAttackMs = 10.0f;    // envelope follower of the module's input level
+    float envReleaseMs = 150.0f;
 };
 
 struct OutputParams {

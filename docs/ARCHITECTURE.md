@@ -7,7 +7,7 @@ and later also on your speaker/headphone output (replacing Equalizer APO + Peace
 ## Design goals
 
 1. **Latency**: the DSP adds 0 samples of latency except the optional
-   oversampling in the Color module (~0.65 ms at 2x / ~0.8 ms at 4x, 48 kHz).
+   oversampling in the Drive module (0.64 ms at 2x / 0.79 ms at 4x, 48 kHz).
    No lookahead, no linear-phase filters, no FFT processing in the signal path.
 2. **Overhead**: the whole voice chain targets well under 1% of one CPU core.
    - Mono processing (the mic is mono; the stereo input is collapsed first).
@@ -38,8 +38,9 @@ and later also on your speaker/headphone output (replacing Equalizer APO + Peace
   │
  Comp  ── feed-forward, soft knee, log-domain smooth branching detector, mix
   │
- Color ── 1–6 bands (Linkwitz-Riley 4th-order, allpass-compensated), per-band style,
-  │        drive, bias, mix; Off/2x/4x halfband FIR oversampling; auto-gain
+ Drive ── 1–6 bands (Linkwitz-Riley 4th-order, allpass-compensated); per band one of
+  │        27 styles, drive, tone, bias, dynamics, feedback, mix, level; LFO + envelope
+  │        follower; Off/2x/4x halfband FIR oversampling; auto-gain
  Output ── gain, optional soft clip
   │
   ▼
@@ -51,9 +52,50 @@ compression would change what "background noise" looks like) and so downstream
 modules can sleep while it's closed. AI Denoise comes right after the gate for the same
 reason: the network is the most expensive module, and between phrases there is nothing
 for it to do. EQ before compression means corrective cuts
-(rumble, mud) don't drive the compressor. Color last so saturation reacts to the
+(rumble, mud) don't drive the compressor. Drive last so saturation reacts to the
 already-controlled dynamics, which is the usual vocal-chain choice. Module
 reordering is on the roadmap for users who want saturation before compression.
+
+## The Drive module (`src/dsp/Saturator.*`)
+
+Called "Color" before the rework; the code keeps `sat`, `kModColor`, the `color.*` keys
+and the `presets/color` folder so old settings and presets load unchanged.
+
+```
+ up-sample ─ LR4 split ─┬─ band 1: drive ─ style kernel ─ auto gain ─ tone ─ mix ─ level ─┐
+ (off/2x/4x)            ├─ band 2: ...                                                    ├─ sum ─ global mix ─ output ─ down-sample ─ DC blocker
+                        └─ band n                                                         ┘        (dry = phase-matched band sum)
+```
+
+- **Styles** (`SatStyle`, 27, numbers are stored in presets: append only). A style is a
+  kernel: a memoryless shaper plus, for most new styles, a few one-pole or state-variable
+  filters around it (amp voicing, tape emphasis/de-emphasis, band-limiting, supply sag,
+  sample-and-hold, a ring-modulator carrier). `satStyleInfo()` holds name, family, what
+  DRIVE does and the relative CPU cost; the UI builds its picker from that table.
+- **Smoothing**: every value glides (15 ms) and is ramped per sample inside a block. A
+  style change runs the old and the new kernel side by side for 20 ms and crossfades. The
+  auto gain glides in dB at the drive's pace, so turning DRIVE doesn't bump the level.
+  Crossover moves glide. A change of band count or oversampling fades out (4 ms),
+  switches and fades back in. `reset()` (wake-up after the gate was closed) snaps
+  everything to its target, so there is no ramp from stale values.
+- **Feedback**: the kernel's output goes through a clamp, a 7 kHz lowpass and a delay of
+  one period of FB PITCH back into the drive stage. The amount is divided by the style's
+  maximum small-signal gain, so the loop gain stays below 1: it rings, it cannot
+  oscillate by itself or run away (`drive_tests`: a burst has died away 1.3 s later with
+  feedback and drive at maximum, for every style).
+- **Dynamics**: the band's own peak level (3 ms attack, 120 ms release) moves the drive,
+  0.75 dB per dB at full setting, around a -24 dBFS pivot.
+- **Modulation**: one LFO (sine, triangle, square, random) and one envelope follower of
+  the module's input, both computed once per block (~1500 times a second), with per-band
+  depths to drive (+-18 dB), tone, mix and level (+-12 dB). Measured cost: ~0.02 % of a core.
+- **Auto gain**: the real kernel is run (at 48 kHz, 4 x 256 samples) on a voice-like tone
+  limited to the band, whenever style, drive, bias or the band's edges change.
+- **Safety**: non-finite or huge input samples are replaced before they reach a filter,
+  the output is limited to +-16 (the chain's soft clip follows), denormals are flushed.
+- **CPU**: `Saturator::costEstimate()` models the relative cost of every band, the
+  oversampling filters and the modulation; the UI splits the measured module load with it
+  (and shows an estimate while the module is off or asleep). `drive_tests --bench`
+  prints the measurements the model was fitted to.
 
 ## Code layout
 

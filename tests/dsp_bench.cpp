@@ -92,7 +92,7 @@ int main() {
             p.sat.numBands = bands;
             p.sat.oversampling = os;
             char name[64];
-            std::snprintf(name, sizeof(name), "color: %d band%s, %s", bands, bands > 1 ? "s" : "",
+            std::snprintf(name, sizeof(name), "drive: %d band%s, %s", bands, bands > 1 ? "s" : "",
                           os == 0 ? "no oversampling" : os == 1 ? "2x oversampling" : "4x oversampling");
             row(name, p);
         }

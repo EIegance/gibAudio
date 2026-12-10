@@ -46,3 +46,17 @@ preset.author = gibAudio
 - **Chain preset**: every module except Input is reset to default, the user's learned
   denoise profile (`denoise.learned`, `denoise.floorN`) is kept, then the keys are applied.
 - `color.bandN.*` for N > `color.bands` and disabled EQ bands are allowed (ignored by the DSP).
+- The Drive module (called Color before its rework) keeps the `color` category, folder and
+  `color.*` keys. `color.bandN.style` is a number that never changes meaning:
+  0 Tube Warm, 1 Tape Clean, 2 Tube Drive, 3 Soft Clip, 4 Hard Clip, 5 Foldback, 6 Tube Glow,
+  7 Tube Sputter, 8 Tape Mellow, 9 Tape Worn, 10 Iron Soft, 11 Iron Heavy, 12 Amp Edge,
+  13 Amp Crunch, 14 Amp Hot, 15 Fuzz Box, 16 Knee Clip, 17 Half Wave, 18 Octave Up,
+  19 Air Exciter, 20 Bit Crush, 21 Rate Crush, 22 Radio, 23 Telephone, 24 Megaphone,
+  25 Torn Speaker, 26 Robot Ring. Per band there are also `tone`, `dynamics` (-1..1),
+  `feedback` (0..1), `fbfreq` (Hz) and the modulation depths `lfo.drive|tone|mix|level` and
+  `env.drive|tone|mix|level` (-1..1); for the module `color.lfo.rate` (Hz), `color.lfo.shape`
+  (0 sine, 1 triangle, 2 square, 3 random), `color.env.attack` and `color.env.release` (ms).
+  A band that is off passes clean and ignores its level; to turn a band down without
+  processing it, leave it on with `mix = 0`.
+- `drive_tests` renders every `presets/color` file on the test voice and fails if the
+  loudness moves by more than +2 / -3 dB or the output gets near clipping.

@@ -119,9 +119,9 @@ static void testCrossoverFlat() {
 }
 
 static void testSaturationAutoGain() {
-    std::printf("color auto-gain keeps level\n");
+    std::printf("drive auto-gain keeps level (plain shapers on a sine; drive_tests covers every style on a voice)\n");
     const double fs = 48000;
-    for (int st = 0; st < (int)SatStyle::Count; ++st) {
+    for (int st = 0; st <= (int)SatStyle::Foldback; ++st) {
         SatParams p;
         p.enabled = 1;
         p.bands[0].style = st;

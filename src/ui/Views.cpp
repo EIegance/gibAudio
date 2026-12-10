@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace gib::ui {
 
@@ -1452,7 +1453,54 @@ void compView(App& a) {
     if (ch) a.commit();
 }
 
-// =================================================================== COLOR
+// =================================================================== DRIVE (kModColor)
+
+namespace {
+
+// Small horizontal amount (-1..1) for the modulation matrix: drag left/right (Shift = fine),
+// mouse wheel, double-click or right-click = 0. Returns true when the value changed.
+bool modAmount(const char* id, float* v, const ImVec2& size, ImU32 color, const char* tip) {
+    const float s = S();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImRect r(p, ImVec2(p.x + size.x, p.y + size.y));
+    ImGui::InvisibleButton(id, size);
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    const float old = *v;
+    if (act && io.MouseDelta.x != 0.0f) *v += io.MouseDelta.x / size.x * (io.KeyShift ? 0.4f : 2.0f);
+    if (hov && io.MouseWheel != 0.0f) *v += io.MouseWheel * (io.KeyShift ? 0.01f : 0.05f);
+    if (hov && (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) *v = 0.0f;
+    *v = std::clamp(*v, -1.0f, 1.0f);
+    if (std::fabs(*v) < 0.005f) *v = 0.0f;
+    if (hov || act) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+    PlotFrame(dl, r, PlotKind::Well);
+    const float cx = std::floor(r.GetCenter().x) + 0.5f, pad = 2.0f * s;
+    const bool dis = isDisabled();
+    if (*v != 0.0f) {
+        const float x = cx + *v * (size.x * 0.5f - pad);
+        dl->AddRectFilled(ImVec2(std::min(cx, x), r.Min.y + pad), ImVec2(std::max(cx, x), r.Max.y - pad), withAlpha(color, dis ? 60 : act ? 230 : 170), 2.0f * s);
+    }
+    dl->AddLine(ImVec2(cx, r.Min.y + pad), ImVec2(cx, r.Max.y - pad), withAlpha(col::text, 70));
+    if (*v != 0.0f) {
+        char t[16];
+        std::snprintf(t, sizeof(t), "%+.0f", *v * 100.0f);
+        ImGui::PushFont(fontSmall());
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(std::floor(r.GetCenter().x - ts.x * 0.5f), std::floor(r.GetCenter().y - ts.y * 0.5f)), dis ? col::textFaint : col::text, t);
+        ImGui::PopFont();
+    }
+    PlotFrameBorder(dl, r, PlotKind::Well);
+    if (hov && !act && tip) Tip(tip);
+    return *v != old;
+}
+
+// Roughly what one cost unit of Saturator::costEstimate is, in % of one core at 48 kHz on a
+// current desktop CPU (dsp: drive_tests --bench). Only used while there is no live measurement.
+constexpr float kDriveUnitPercent = 0.012f;
+
+} // namespace
 
 void colorView(App& a) {
     const float s = S();
@@ -1463,12 +1511,24 @@ void colorView(App& a) {
     const ImRect area = contentArea();
     const float gap = gapPx(), ctrlH = ctrlRowH();
     const ImU32 ac = accent();
+    const float fh = ImGui::GetFrameHeight();
     bool ch = false;
-    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - ctrlH - gap));
+    sp.numBands = std::clamp(sp.numBands, 1, kSatMaxBands);
+    if (a.debugOpenNow("band2")) a.satBand = 1;   // screenshots
     a.satBand = std::clamp(a.satBand, 0, sp.numBands - 1);
+    const ImRect top(area.Min, ImVec2(area.Max.x, area.Max.y - 2 * (ctrlH + gap)));
+
+    // ---- where the CPU goes: the measured module load, split by the cost model
+    const SatCost cost = Saturator::costEstimate(sp);
+    static float loadShown = 0.0f;
+    const float loadNow = a.shared().tel.moduleLoad[kModColor].load(std::memory_order_relaxed) * 100.0f;
+    loadShown = loadNow > loadShown ? loadNow : loadShown + (loadNow - loadShown) * std::min(1.0f, io.DeltaTime * 0.5f);   // speech pauses don't zero it
+    const bool live = sp.enabled && loadShown > 0.004f;
+    const float perUnit = live ? loadShown / std::max(cost.total(), 0.01f) : kDriveUnitPercent * a.sampleRate() / 48000.0f;
+    const char* approx = live ? "" : "~";
 
     // ---- band display
-    const float side = std::min(top.GetHeight() - PanelHeaderH() - 16 * s, top.GetWidth() * 0.3f);
+    const float side = std::clamp(top.GetHeight() - PanelHeaderH() - 16 * s, 150 * s, top.GetWidth() * 0.3f);
     const ImRect bandsR(top.Min, ImVec2(top.Max.x - side - 16 * s - gap, top.Max.y));
     const ImRect r = Panel(dl, bandsR, "BANDS AND CROSSOVERS  ·  OUTPUT SPECTRUM");
     ImGui::SetCursorScreenPos(r.Min);
@@ -1482,32 +1542,43 @@ void colorView(App& a) {
     edges[0] = fx.fmin;
     for (int k = 0; k < sp.numBands - 1; ++k) edges[k + 1] = sp.crossoverHz[k];
     edges[sp.numBands] = fx.fmax;
+    const float stripH = std::floor(40 * s);   // band strip: name, style, CPU
     for (int b = 0; b < sp.numBands; ++b) {
         const bool sel = b == a.satBand;
         const int al = sel ? 52 : sp.bands[b].enabled ? 22 : 6;
-        dl->AddRectFilledMultiColor(ImVec2(fx.toX(edges[b]), r.Min.y), ImVec2(fx.toX(edges[b + 1]), r.Max.y), bandColor(b, al), bandColor(b, al), bandColor(b, al / 4),
-                                    bandColor(b, al / 4));
-        if (sel) dl->AddRectFilled(ImVec2(fx.toX(edges[b]), r.Min.y), ImVec2(fx.toX(edges[b + 1]), r.Min.y + 3 * s), bandColor(b));
+        const float x0 = fx.toX(edges[b]), x1 = fx.toX(edges[b + 1]);
+        dl->AddRectFilledMultiColor(ImVec2(x0, r.Min.y), ImVec2(x1, r.Max.y), bandColor(b, al), bandColor(b, al), bandColor(b, al / 4), bandColor(b, al / 4));
+        dl->AddRectFilled(ImVec2(x0, r.Min.y), ImVec2(x1, r.Min.y + stripH), bandColor(b, sel ? 70 : 30));
+        if (sel) dl->AddRectFilled(ImVec2(x0, r.Min.y), ImVec2(x1, r.Min.y + 3 * s), bandColor(b));
     }
-    drawFreqGrid(dl, fx, r.Min.y, r.Max.y, true);
+    dl->AddLine(ImVec2(r.Min.x, r.Min.y + stripH), ImVec2(r.Max.x, r.Min.y + stripH), col::grid);
+    drawFreqGrid(dl, fx, r.Min.y + stripH, r.Max.y, true);
     static std::vector<ImVec2> post, pts;
     post.clear();
-    for (float x = r.Min.x; x < r.Max.x; x += 2.0f) post.emplace_back(x, spAx.toY(a.postSpec.levelDb(fx.toFreq(x), fx.toFreq(x + 2))));
+    for (float x = r.Min.x; x < r.Max.x; x += 2.0f) post.emplace_back(x, std::max(spAx.toY(a.postSpec.levelDb(fx.toFreq(x), fx.toFreq(x + 2))), r.Min.y + stripH));
     dl->AddPolyline(post.data(), (int)post.size(), withAlpha(col::text, 130), 0, 1.3f * lw);
     for (int b = 0; b < sp.numBands; ++b) {
         const SatBand& sb = sp.bands[b];
-        char t[48];
+        char t[64];
         const float x0 = fx.toX(edges[b]) + 8 * s;
         dl->PushClipRect(ImVec2(x0, r.Min.y), ImVec2(fx.toX(edges[b + 1]) - 4 * s, r.Max.y), true);
         ImGui::PushFont(fontBold());
-        std::snprintf(t, sizeof(t), "%d  %s", b + 1, sb.enabled ? toString((SatStyle)sb.style) : "off");
-        dl->AddText(ImVec2(x0, r.Min.y + 9 * s), sb.enabled ? bandColor(b) : col::textFaint, t);
+        std::snprintf(t, sizeof(t), "%d  %s", b + 1, sb.enabled ? toString((SatStyle)sb.style) : "clean");
+        dl->AddText(ImVec2(x0, r.Min.y + 5 * s), sb.enabled ? bandColor(b) : col::textFaint, t);
         ImGui::PopFont();
         ImGui::PushFont(fontSmall());
-        std::snprintf(t, sizeof(t), "drive %.1f dB", sb.driveDb);
-        dl->AddText(ImVec2(x0, r.Min.y + 29 * s), col::textDim, t);
-        std::snprintf(t, sizeof(t), "mix %.0f %%", sb.mix * 100.0f);
-        dl->AddText(ImVec2(x0, r.Min.y + 44 * s), col::textDim, t);
+        std::snprintf(t, sizeof(t), "CPU %s%.2f %%", approx, cost.band[b] * perUnit);
+        dl->AddText(ImVec2(x0, r.Min.y + 22 * s), col::textDim, t);
+        if (sb.enabled && r.GetHeight() > stripH + 150 * s) {   // room for details between the strip and the crossover grips
+            std::snprintf(t, sizeof(t), "drive %.1f dB", sb.driveDb);
+            dl->AddText(ImVec2(x0, r.Min.y + stripH + 6 * s), col::textDim, t);
+            std::snprintf(t, sizeof(t), "mix %.0f %%", sb.mix * 100.0f);
+            dl->AddText(ImVec2(x0, r.Min.y + stripH + 21 * s), col::textDim, t);
+            bool mod = sb.dynamics != 0.0f;
+            for (int k = 0; k < kSatModTargets; ++k) mod |= sb.lfoDepth[k] != 0.0f || sb.envDepth[k] != 0.0f;
+            const char* extra = mod && sb.feedback > 0.0f ? "modulated · feedback" : mod ? "modulated" : sb.feedback > 0.0f ? "feedback" : nullptr;
+            if (extra) dl->AddText(ImVec2(x0, r.Min.y + stripH + 36 * s), bandColor(b, 200), extra);
+        }
         ImGui::PopFont();
         dl->PopClipRect();
     }
@@ -1524,6 +1595,10 @@ void colorView(App& a) {
             const float f = fx.toFreq(m.x);
             for (int b = 0; b < sp.numBands; ++b)
                 if (f >= edges[b] && f < edges[b + 1]) a.satBand = b;
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                sp.bands[a.satBand].enabled = !sp.bands[a.satBand].enabled;
+                ch = true;
+            }
         }
     }
     if (!act) drag = -1;
@@ -1535,16 +1610,17 @@ void colorView(App& a) {
         ch = true;
     }
     ImGui::PushFont(fontSmallBold());
+    const float gy = std::floor((r.Min.y + stripH + r.Max.y) * 0.5f);
     for (int k = 0; k < sp.numBands - 1; ++k) {
         const float x = std::floor(fx.toX(sp.crossoverHz[k])) + 0.5f;
         const bool hi = k == hot || k == drag;
         dl->AddLine(ImVec2(x, r.Min.y), ImVec2(x, r.Max.y), hi ? col::white : hl(140), (k == drag ? 2.5f : 1.5f) * s);
-        const ImRect gr(ImVec2(x - 6 * s, r.GetCenter().y - 11 * s), ImVec2(x + 6 * s, r.GetCenter().y + 11 * s));
+        const ImRect gr(ImVec2(x - 6 * s, gy - 11 * s), ImVec2(x + 6 * s, gy + 11 * s));
         dl->AddRectFilled(gr.Min, gr.Max, hi ? col::white : col::grip, 3 * s);
         for (float o : {-3.0f, 0.0f, 3.0f}) dl->AddLine(ImVec2(x + o * s, gr.Min.y + 5 * s), ImVec2(x + o * s, gr.Max.y - 5 * s), withAlpha(col::onAccent, 200));
         const std::string f = formatFreq(sp.crossoverHz[k]);
         const ImVec2 ts = ImGui::CalcTextSize(f.c_str());
-        const ImVec2 lp(x + 10 * s, r.GetCenter().y - ts.y * 0.5f);
+        const ImVec2 lp(x + 10 * s, gy - ts.y * 0.5f);
         dl->AddRectFilled(ImVec2(lp.x - 3 * s, lp.y - 1 * s), ImVec2(lp.x + ts.x + 3 * s, lp.y + ts.y + 1 * s), withAlpha(col::plotBg, 200), 2 * s);
         dl->AddText(lp, col::text, f.c_str());
     }
@@ -1552,22 +1628,27 @@ void colorView(App& a) {
     dl->PopClipRect();
     PlotFrameBorder(dl, r);
     if (hov && drag < 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ImGui::SetTooltip(hot >= 0 ? "Drag to move this crossover" : "Click a band to edit it. Drag the white lines to move the crossovers.");
+        ImGui::SetTooltip(hot >= 0 ? "Drag to move this crossover" : "Click a band to edit it, double-click to turn it on or off.\nDrag the white lines to move the crossovers.");
 
     // ---- transfer curve of the selected band
     SatBand& sb = sp.bands[a.satBand];
+    sb.style = std::clamp(sb.style, 0, (int)SatStyle::Count - 1);
+    const SatStyle style = (SatStyle)sb.style;
+    const SatStyleInfo& info = satStyleInfo(style);
     const ImU32 bc = bandColor(a.satBand);
     const ImRect curveR(ImVec2(bandsR.Max.x + gap, top.Min.y), top.Max);
     char title[64];
-    std::snprintf(title, sizeof(title), "SATURATION CURVE  ·  BAND %d", a.satBand + 1);
+    std::snprintf(title, sizeof(title), "CURVE  ·  BAND %d", a.satBand + 1);
     const ImRect cc = Panel(dl, curveR, title, bc);
     const float cs = std::min(cc.GetWidth(), cc.GetHeight());
-    const ImRect cr(ImVec2(cc.Min.x, cc.Min.y + std::floor((cc.GetHeight() - cs) * 0.5f)), ImVec2(cc.Min.x + cs, cc.Min.y + std::floor((cc.GetHeight() - cs) * 0.5f) + cs));
+    const ImVec2 co(cc.Min.x + std::floor((cc.GetWidth() - cs) * 0.5f), cc.Min.y + std::floor((cc.GetHeight() - cs) * 0.5f));
+    const ImRect cr(co, ImVec2(co.x + cs, co.y + cs));
     PlotFrame(dl, cr);
     dl->PushClipRect(cr.Min, cr.Max, true);
     {
         const float drive = std::exp(sb.driveDb * 0.115129f);
-        const float g = sp.autoGain ? Saturator::autoGainFor(sb) : 1.0f;
+        const float lo = a.satBand > 0 ? sp.crossoverHz[a.satBand - 1] : 20.0f, hi = a.satBand < sp.numBands - 1 ? sp.crossoverHz[a.satBand] : 20000.0f;
+        const float g = sp.autoGain ? Saturator::autoGainFor(sb, lo, hi) : 1.0f;
         auto X = [&](float v) { return cr.Min.x + (v + 1) * 0.5f * cr.GetWidth(); };
         auto Y = [&](float v) { return cr.Max.y - (std::clamp(v, -1.2f, 1.2f) / 1.2f + 1) * 0.5f * cr.GetHeight(); };
         for (float v : {-0.5f, 0.5f}) {
@@ -1578,10 +1659,18 @@ void colorView(App& a) {
         dl->AddLine(ImVec2(X(0), cr.Min.y), ImVec2(X(0), cr.Max.y), col::gridStrong);
         dl->AddLine(ImVec2(X(-1), Y(-1)), ImVec2(X(1), Y(1)), col::gridStrong);
         pts.clear();
-        const float off = Saturator::shape((SatStyle)sb.style, 0.0f, sb.bias);
-        for (int i = 0; i <= 120; ++i) {
-            const float v = -1.0f + 2.0f * (float)i / 120.0f;
-            const float y = (Saturator::shape((SatStyle)sb.style, v * drive, sb.bias) - off) * g;
+        const int N = style == SatStyle::BitCrush ? 480 : 120;
+        for (int i = 0; i <= N; ++i) {
+            const float v = -1.0f + 2.0f * (float)i / (float)N;
+            float y;
+            if (style == SatStyle::BitCrush) {   // the staircase: steps grow with drive
+                const float q = drive / 256.0f;
+                y = std::floor(v / q + 0.5f) * q;
+            } else if (Saturator::timeBased(style)) {
+                y = v;
+            } else {
+                y = Saturator::shape(style, v * drive, sb.bias) * g;
+            }
             pts.emplace_back(X(v), Y(v + (y - v) * sb.mix));
         }
         if (sb.enabled && spec().glow > 0.0f) dl->AddPolyline(pts.data(), (int)pts.size(), withAlpha(bc, glowA(60)), 0, 6.0f * lw);
@@ -1589,74 +1678,254 @@ void colorView(App& a) {
         ImGui::PushFont(fontTiny());
         dl->AddText(ImVec2(cr.Max.x - ImGui::CalcTextSize("in").x - 5 * s, Y(0) + 2 * s), col::textFaint, "in");
         dl->AddText(ImVec2(X(0) + 4 * s, cr.Min.y + 4 * s), col::textFaint, "out");
-        dl->AddText(ImVec2(cr.Min.x + 5 * s, cr.Max.y - 15 * s), col::textFaint, "diagonal = clean");
+        dl->AddText(ImVec2(cr.Min.x + 5 * s, cr.Max.y - 15 * s), col::textFaint,
+                    Saturator::timeBased(style) ? "works in time: no curve to show" : "diagonal = clean");
         ImGui::PopFont();
     }
     dl->PopClipRect();
     PlotFrameBorder(dl, cr);
 
-    // ---- controls
-    const float by = top.Max.y + gap;
-    float bx = area.Min.x;
-    const float fh = ImGui::GetFrameHeight();
-    // knob cell shrinks on narrow windows so the third panel always keeps room for its controls
-    const float kc = std::clamp((area.GetWidth() / s - 2 * 8.0f - 170.0f - 118.0f - 32.0f - 270.0f) / 6.0f, 62.0f, 84.0f);
+    // ---- row 1: the selected band
+    const float y1 = top.Max.y + gap, y2 = y1 + ctrlH + gap;
+    const float styleW = std::floor(std::clamp(area.GetWidth() / s * 0.16f, 150.0f, 196.0f) * s);
+    const float modW = std::floor(std::clamp(area.GetWidth() / s * 0.26f, 250.0f, 330.0f) * s);
+    const float kc = std::clamp(((area.GetWidth() - modW - gap - styleW) / s - 16.0f) / 8.0f, 54.0f, 84.0f);
     {
-        const float colW = std::floor(170 * s);
-        const ImRect pr(ImVec2(bx, by), ImVec2(bx + colW + knobPanelW(4, kc), area.Max.y));
-        std::snprintf(title, sizeof(title), "BAND %d", a.satBand + 1);
+        const ImRect pr(ImVec2(area.Min.x, y1), ImVec2(area.Max.x - modW - gap, y1 + ctrlH));
+        std::snprintf(title, sizeof(title), "BAND %d  ·  %s", a.satBand + 1, toString(info.family));
         const ImRect c = Panel(dl, pr, title, bc);
         setAccent(bc);
-        const float y0 = c.Min.y + std::floor((c.GetHeight() - 2 * fh - 10 * s) * 0.5f);
-        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, y0));
+        // power + state, then the style picker with previous / next
+        const float colW = styleW - 12 * s;
+        const float yA = c.Min.y + std::floor((c.GetHeight() - 3 * fh - 12 * s) * 0.5f);
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, yA));
         ch |= PowerButton("bandon", &sb.enabled, fh, bc);
         ImGui::PushFont(fontSmall());
-        dl->AddText(ImVec2(c.Min.x + fh + 10 * s, y0 + (fh - ImGui::GetFontSize()) * 0.5f), sb.enabled ? col::text : col::textDim,
-                    sb.enabled ? "Saturating" : "Clean (passes through)");
+        dl->AddText(ImVec2(c.Min.x + fh + 10 * s, yA + (fh - ImGui::GetFontSize()) * 0.5f), sb.enabled ? col::text : col::textDim,
+                    sb.enabled ? "Processing" : "Clean (passes through)");
         ImGui::PopFont();
-        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, y0 + fh + 10 * s));
-        if (ComboBegin("##style", toString((SatStyle)sb.style), colW - 14 * s)) {
-            for (int t = 0; t < (int)SatStyle::Count; ++t)
-                if (ImGui::Selectable(toString((SatStyle)t), sb.style == t)) {
-                    sb.style = t;
-                    ch = true;
-                }
-            ImGui::EndCombo();
+
+        const SatStyle* order = satStyleOrder();
+        int pos = 0;
+        for (int i = 0; i < (int)SatStyle::Count; ++i)
+            if (order[i] == style) pos = i;
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, yA + fh + 6 * s));
+        bool openPicker = TextButton((std::string(info.name) + "###stylebtn").c_str(), Icon::ChevronDown, nullptr, colW, false);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(340.0f * s);
+            ImGui::TextUnformatted(info.about);
+            ImGui::TextColored(toVec4(col::textDim), "DRIVE: %s.  Click to choose another style.", info.drive);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
         }
-        Tip("The character of the saturation. Warm Tube and Tape are subtle; Tube Drive, Hard Clip and Foldback get aggressive.");
-        KnobRow row(ImRect(ImVec2(c.Min.x + colW, c.Min.y), c.Max), 4, kc);
+        openPicker |= a.debugOpenNow("styles");
+        const float navW = std::floor((colW - 4 * s) * 0.5f);
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s, yA + 2 * (fh + 6 * s)));
+        if (TextButton("##prevstyle", Icon::Prev, "Previous style", navW)) {
+            sb.style = (int)order[(pos + (int)SatStyle::Count - 1) % (int)SatStyle::Count];
+            ch = true;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 2 * s + navW + 4 * s, yA + 2 * (fh + 6 * s)));
+        if (TextButton("##nextstyle", Icon::Next, "Next style", navW)) {
+            sb.style = (int)order[(pos + 1) % (int)SatStyle::Count];
+            ch = true;
+        }
+
+        // The picker: one column per family.
+        if (openPicker) ImGui::OpenPopup("##stylepicker");
+        const float colPx = std::floor(124 * s), descH = std::floor(54 * s);
+        ImGui::SetNextWindowPos(ImVec2(c.Min.x, std::max(area.Min.y, y1 - 12 * s)), ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * s, 10 * s));
+        if (ImGui::BeginPopup("##stylepicker")) {
+            static int hovered = -1;
+            int hoveredNow = -1;
+            const ImVec2 o = ImGui::GetCursorScreenPos();
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            float maxY = o.y;
+            for (int f = 0; f < (int)SatFamily::Count; ++f) {
+                float y = o.y;
+                const float x = o.x + (float)f * colPx;
+                ImGui::PushFont(fontSmallBold());
+                pdl->AddText(ImVec2(x + 6 * s, y), bc, toString((SatFamily)f));
+                y += ImGui::GetFontSize() + 4 * s;
+                ImGui::PopFont();
+                pdl->AddLine(ImVec2(x + 2 * s, y - 1), ImVec2(x + colPx - 8 * s, y - 1), withAlpha(bc, 110));
+                y += 3 * s;
+                for (int i = 0; i < (int)SatStyle::Count; ++i) {
+                    const SatStyleInfo& si = satStyleInfo(order[i]);
+                    if ((int)si.family != f) continue;
+                    ImGui::SetCursorScreenPos(ImVec2(x, y));
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(si.name, order[i] == style, 0, ImVec2(colPx - 8 * s, 0))) {
+                        sb.style = (int)order[i];
+                        ch = true;
+                    }
+                    if (ImGui::IsItemHovered()) hoveredNow = (int)order[i];
+                    ImGui::PopID();
+                    y += ImGui::GetTextLineHeight() + 7 * s;
+                }
+                maxY = std::max(maxY, y);
+            }
+            hovered = hoveredNow >= 0 ? hoveredNow : hovered < 0 ? sb.style : hovered;
+            if (ImGui::IsWindowAppearing()) hovered = sb.style;
+            // description of the hovered (or current) style
+            const SatStyleInfo& hi = satStyleInfo((SatStyle)hovered);
+            const float wAll = colPx * (float)SatFamily::Count - 8 * s;
+            pdl->AddLine(ImVec2(o.x, maxY + 3 * s), ImVec2(o.x + wAll, maxY + 3 * s), col::border);
+            ImGui::SetCursorScreenPos(ImVec2(o.x + 4 * s, maxY + 9 * s));
+            ImGui::BeginGroup();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wAll - 8 * s);
+            ImGui::PushFont(fontSmallBold());
+            ImGui::TextColored(toVec4(bc), "%s", hi.name);
+            ImGui::PopFont();
+            ImGui::SameLine();
+            ImGui::PushFont(fontSmall());
+            ImGui::TextColored(toVec4(col::textDim), "DRIVE = %s  ·  CPU x%.1f%s", hi.drive, hi.cost, hi.usesBias ? "" : "  ·  no bias");
+            ImGui::TextUnformatted(hi.about);
+            ImGui::PopFont();
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            ImGui::SetCursorScreenPos(ImVec2(o.x, maxY + 9 * s));
+            ImGui::Dummy(ImVec2(wAll, descH));
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar();
+
+        KnobRow row(ImRect(ImVec2(c.Min.x + styleW, c.Min.y), c.Max), 8, kc);
+        const float defDrive = defaultVoiceParams().sat.bands[a.satBand].driveDb;
+        char tip[256];
         ImGui::BeginDisabled(!sb.enabled);
         row.place();
-        ch |= Knob("drive", "DRIVE", &sb.driveDb, 0, 36, defaultVoiceParams().sat.bands[a.satBand].driveDb, Unit::Db, Scale::Linear,
-                   row.style("How hard this band is pushed into the shaper. More drive = more harmonics.", bc));
+        std::snprintf(tip, sizeof(tip), "How hard this band is pushed into the style. For %s: %s.", info.name, info.drive);
+        ch |= Knob("drive", "DRIVE", &sb.driveDb, 0, 36, defDrive, Unit::Db, Scale::Linear, row.style(tip, bc));
         row.place();
-        ch |= Knob("bias", "BIAS", &sb.bias, -1, 1, 0, Unit::Bipolar, Scale::Linear, row.style("Asymmetry: adds even harmonics (a 'tube-like' thickness).", bc));
+        ch |= Knob("tone", "TONE", &sb.tone, -1, 1, 0, Unit::Bipolar, Scale::Linear,
+                   row.style("Tilts the processed band after the style: left = darker, right = brighter (up to 6 dB each way).", bc));
         row.place();
-        ch |= Knob("bmix", "BAND MIX", &sb.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend between the clean and the saturated band.", bc));
+        ImGui::BeginDisabled(!info.usesBias);
+        ch |= Knob("bias", "BIAS", &sb.bias, -1, 1, 0, Unit::Bipolar, Scale::Linear,
+                   row.style(info.usesBias ? "Asymmetry: treats the upper and lower half of the wave differently, which adds even harmonics (a thicker, 'tube-like' tone)."
+                                           : "This style has no bias.",
+                             bc));
+        ImGui::EndDisabled();
         row.place();
-        ch |= Knob("bout", "BAND LEVEL", &sb.outputDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, row.style("Level of this band after saturation.", bc));
+        ch |= Knob("dyn", "DYNAMICS", &sb.dynamics, -1, 1, 0, Unit::Bipolar, Scale::Linear,
+                   row.style("Lets the band's own level move the drive. Left: loud = more drive, quiet stays clean (touch-sensitive). "
+                             "Right: quiet = more drive, loud = less (evens the band out, like a compressor).",
+                             bc));
+        row.place();
+        ch |= Knob("fb", "FEEDBACK", &sb.feedback, 0, 1, 0, Unit::Percent, Scale::Linear,
+                   row.style("Feeds the shaped signal back into the drive stage: a tuned, ringing resonance (metallic, robotic at high settings). "
+                             "It cannot run away. Costs a little CPU when above 0.",
+                             bc));
+        row.place();
+        ImGui::BeginDisabled(sb.feedback <= 0.0f);
+        ch |= Knob("fbf", "FB PITCH", &sb.feedbackHz, 40, 4000, 400, Unit::Hz, Scale::Log, row.style("The pitch of the feedback resonance.", bc));
+        ImGui::EndDisabled();
+        row.place();
+        ch |= Knob("bmix", "BAND MIX", &sb.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend between the clean and the processed band.", bc));
+        row.place();
+        ch |= Knob("bout", "BAND LEVEL", &sb.outputDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, row.style("Level of this band after processing.", bc));
         ImGui::EndDisabled();
         setAccent(ac);
+    }
+    // ---- modulation depths of the selected band
+    {
+        const ImRect pr(ImVec2(area.Max.x - modW, y1), ImVec2(area.Max.x, y1 + ctrlH));
+        std::snprintf(title, sizeof(title), "MODULATION  ·  BAND %d", a.satBand + 1);
+        const ImRect c = Panel(dl, pr, title, bc);
+        static const char* const targets[kSatModTargets] = {"DRIVE", "TONE", "MIX", "LEVEL"};
+        static const char* const range[kSatModTargets] = {"18 dB of drive", "the full TONE range", "100 % of BAND MIX", "12 dB of BAND LEVEL"};
+        const float labelW = std::floor(38 * s), cellGap = 5 * s;
+        const float cellW = std::floor((c.GetWidth() - labelW - 2 * s) / (float)kSatModTargets);
+        ImGui::PushFont(fontSmallBold());
+        const float capH = ImGui::GetFontSize();
+        const float rowH = std::min(fh, std::floor((c.GetHeight() - capH - 12 * s) * 0.5f));
+        const float y0 = c.Min.y + std::floor((c.GetHeight() - capH - 4 * s - 2 * rowH - 6 * s) * 0.5f);
+        for (int t = 0; t < kSatModTargets; ++t) {
+            const float x = c.Min.x + labelW + (float)t * cellW;
+            const ImVec2 ts = ImGui::CalcTextSize(targets[t]);
+            dl->AddText(ImVec2(std::floor(x + (cellW - cellGap - ts.x) * 0.5f), y0), col::textDim, targets[t]);
+        }
+        ImGui::BeginDisabled(!sb.enabled);
+        for (int src = 0; src < 2; ++src) {
+            const float y = y0 + capH + 4 * s + (float)src * (rowH + 6 * s);
+            dl->AddText(ImVec2(c.Min.x + 2 * s, y + (rowH - capH) * 0.5f), col::textDim, src == 0 ? "LFO" : "ENV");
+            for (int t = 0; t < kSatModTargets; ++t) {
+                char id[16], tip[200];
+                std::snprintf(id, sizeof(id), "##mod%d%d", src, t);
+                std::snprintf(tip, sizeof(tip), "%s moves this band's %s. 100 = %s. Negative = the other way round.\nDrag, mouse wheel; double-click = off.",
+                              src == 0 ? "The LFO (a slow, repeating wave)" : "The envelope (how loud you are right now)", targets[t], range[t]);
+                ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW + (float)t * cellW, y));
+                ImGui::PopFont();
+                ch |= modAmount(id, src == 0 ? &sb.lfoDepth[t] : &sb.envDepth[t], ImVec2(cellW - cellGap, rowH), bc, tip);
+                ImGui::PushFont(fontSmallBold());
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::PopFont();
+    }
+
+    // ---- row 2: modulation sources, all bands, split and quality
+    float bx = area.Min.x;
+    const float kc2 = std::clamp(area.GetWidth() / s / 16.0f, 60.0f, 84.0f);
+    {
+        const float segW = std::floor(132 * s);
+        const ImRect pr(ImVec2(bx, y2), ImVec2(bx + knobPanelW(1, kc2) + segW + 6 * s, area.Max.y));
+        const ImRect c = Panel(dl, pr, "LFO");
+        KnobRow row(c, 1, kc2);
+        row.x = c.Min.x;
+        row.place();
+        ch |= Knob("lforate", "RATE", &sp.lfoRateHz, 0.05f, 20, 2, Unit::Hz, Scale::Log,
+                   row.style("Speed of the LFO: a slow, repeating wave that moves whatever you give an LFO amount in MODULATION."));
+        static const char* const shapes[] = {"Sine", "Tri", "Sqr", "Rnd"};
+        int shape = std::clamp(sp.lfoShape, 0, 3);
+        const float sx = c.Min.x + row.cell + 4 * s;
+        ImGui::SetCursorScreenPos(ImVec2(sx, c.GetCenter().y - fh - 2 * s));
+        if (Segmented("lfoshape", &shape, shapes, 2, segW)) {
+            sp.lfoShape = shape;
+            ch = true;
+        }
+        Tip("Sine and triangle: smooth sweeps.");
+        int shape2 = shape - 2;
+        ImGui::SetCursorScreenPos(ImVec2(sx, c.GetCenter().y + 2 * s));
+        if (Segmented("lfoshape2", &shape2, shapes + 2, 2, segW)) {
+            sp.lfoShape = shape2 + 2;
+            ch = true;
+        }
+        Tip("Square: jumps between two states. Random: drifts to a new random value every cycle.");
         bx = pr.Max.x + gap;
     }
     {
-        const float colW = std::floor(118 * s);
-        const ImRect pr(ImVec2(bx, by), ImVec2(bx + colW + knobPanelW(2, kc), area.Max.y));
+        const ImRect pr(ImVec2(bx, y2), ImVec2(bx + knobPanelW(2, kc2), area.Max.y));
+        const ImRect c = Panel(dl, pr, "ENVELOPE");
+        KnobRow row(c, 2, kc2);
+        row.place();
+        ch |= Knob("envatt", "ATTACK", &sp.envAttackMs, 0.5f, 200, 10, Unit::Ms, Scale::Log,
+                   row.style("The envelope follows how loud you are (before Drive). ATTACK: how fast it rises when you get louder."));
+        row.place();
+        ch |= Knob("envrel", "RELEASE", &sp.envReleaseMs, 10, 2000, 150, Unit::Ms, Scale::Log, row.style("How fast the envelope falls when you get quieter."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const float colW = std::floor(112 * s);
+        const ImRect pr(ImVec2(bx, y2), ImVec2(bx + colW + knobPanelW(2, kc2), area.Max.y));
         const ImRect c = Panel(dl, pr, "ALL BANDS");
-        KnobRow row(c, 2, kc);
+        KnobRow row(c, 2, kc2);
         row.x = c.Min.x;
         row.place();
-        ch |= Knob("gmix", "MIX", &sp.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend between the unprocessed signal and the whole Color module."));
+        ch |= Knob("gmix", "MIX", &sp.mix, 0, 1, 1, Unit::Percent, Scale::Linear, row.style("Blend between the unprocessed signal and the whole Drive module."));
         row.place();
-        ch |= Knob("gout", "OUTPUT", &sp.outputDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, row.style("Level after the Color module."));
+        ch |= Knob("gout", "OUTPUT", &sp.outputDb, -24, 12, 0, Unit::DbSigned, Scale::Linear, row.style("Level after the Drive module."));
         ImGui::SetCursorScreenPos(ImVec2(c.Max.x - colW + 4 * s, c.GetCenter().y - fh * 0.5f));
         ch |= Toggle("Auto gain", &sp.autoGain, "Compensates the loudness change that drive causes, so you can judge the tone instead of the volume.", colW - 6 * s);
         bx = pr.Max.x + gap;
     }
     if (area.Max.x - bx > 150 * s) {
-        const ImRect pr(ImVec2(bx, by), area.Max);
-        const ImRect c = Panel(dl, pr, "SPLIT AND QUALITY");
-        const float labelW = 96 * s;
+        const ImRect pr(ImVec2(bx, y2), area.Max);
+        const ImRect c = Panel(dl, pr, "SPLIT, QUALITY AND CPU");
+        const float labelW = std::min(96 * s, c.GetWidth() * 0.34f);
         const float rowH = fh + 9 * s;
         float y = c.Min.y + std::floor((c.GetHeight() - 3 * rowH + 9 * s) * 0.5f);
         auto label = [&](const char* t) {
@@ -1664,19 +1933,29 @@ void colorView(App& a) {
             dl->AddText(ImVec2(c.Min.x + 2 * s, y + (fh - ImGui::GetFontSize()) * 0.5f), col::textDim, t);
             ImGui::PopFont();
         };
+        // What the module would cost with another band count / oversampling setting.
+        auto costWith = [&](int bands, int os) {
+            SatParams q = sp;
+            q.numBands = bands;
+            q.oversampling = os;
+            return Saturator::costEstimate(q).total() * perUnit;
+        };
+        char tip[200];
         label("BANDS");
         IconButtonStyle st;
         st.size = fh;
         st.enabled = sp.numBands > 1;
         ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y));
-        if (IconButton("##less", Icon::Minus, "Fewer bands", st)) {
+        std::snprintf(tip, sizeof(tip), "Fewer bands: %s%.2f %% CPU instead of %s%.2f %%", approx, costWith(std::max(1, sp.numBands - 1), sp.oversampling), approx,
+                      cost.total() * perUnit);
+        if (IconButton("##less", Icon::Minus, tip, st)) {
             --sp.numBands;
             ch = true;
         }
         const ImRect nb(ImVec2(c.Min.x + labelW + fh + 4 * s, y), ImVec2(c.Min.x + labelW + fh + 4 * s + 40 * s, y + fh));
         PlotFrame(dl, nb);
         PlotFrameBorder(dl, nb);
-        char t[8];
+        char t[96];
         std::snprintf(t, sizeof(t), "%d", sp.numBands);
         ImGui::PushFont(fontBold());
         const ImVec2 ts = ImGui::CalcTextSize(t);
@@ -1684,7 +1963,9 @@ void colorView(App& a) {
         ImGui::PopFont();
         st.enabled = sp.numBands < kSatMaxBands;
         ImGui::SetCursorScreenPos(ImVec2(nb.Max.x + 4 * s, y));
-        if (IconButton("##more", Icon::Plus, "More bands (up to 6). Each band costs CPU.", st)) {
+        std::snprintf(tip, sizeof(tip), "More bands (up to 6): %s%.2f %% CPU instead of %s%.2f %%", approx, costWith(std::min(kSatMaxBands, sp.numBands + 1), sp.oversampling),
+                      approx, cost.total() * perUnit);
+        if (IconButton("##more", Icon::Plus, tip, st)) {
             ++sp.numBands;
             ch = true;
         }
@@ -1693,38 +1974,67 @@ void colorView(App& a) {
         ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y));
         int os = sp.oversampling;
         const char* osNames[] = {"Off", "2x", "4x"};
-        if (Segmented("os", &os, osNames, 3, std::min(160 * s, c.GetWidth() - labelW))) {
+        const float osW = std::min(150 * s, c.GetWidth() - labelW);
+        if (Segmented("os", &os, osNames, 3, osW)) {
             sp.oversampling = os;
             ch = true;
         }
-        Tip("Reduces aliasing (harshness) from heavy drive. 2x adds about 0.65 ms of latency; 4x costs roughly twice the CPU of 2x.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(340.0f * s);
+            ImGui::TextUnformatted("Reduces aliasing (a harsh, glassy edge) from heavy drive. Off = zero latency.");
+            const float fs = a.sampleRate();
+            ImGui::Text("Off:  %s%.2f %% CPU, no latency", approx, costWith(sp.numBands, 0));
+            ImGui::Text("2x:   %s%.2f %% CPU, %.2f ms latency", approx, costWith(sp.numBands, 1), 30.5f / fs * 1000.0f);
+            ImGui::Text("4x:   %s%.2f %% CPU, %.2f ms latency", approx, costWith(sp.numBands, 2), 37.75f / fs * 1000.0f);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        // cost of the other oversampling settings, right of the selector
+        if (c.Max.x - (c.Min.x + labelW + osW) > 120 * s) {
+            ImGui::PushFont(fontSmall());
+            std::snprintf(t, sizeof(t), "CPU %s%.2f / %.2f / %.2f %%", approx, costWith(sp.numBands, 0), costWith(sp.numBands, 1), costWith(sp.numBands, 2));
+            dl->AddText(ImVec2(c.Min.x + labelW + osW + 10 * s, y + (fh - ImGui::GetFontSize()) * 0.5f), col::textFaint, t);
+            ImGui::PopFont();
+        }
         y += rowH;
         label("CPU");
-        const float load = a.shared().tel.moduleLoad[kModColor].load(std::memory_order_relaxed) * 100.0f;
-        char cpu[64];
-        std::snprintf(cpu, sizeof(cpu), "%.3f %% of one core", load);
-        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + labelW, y + (fh - ImGui::GetFontSize()) * 0.5f));
-        ImGui::TextColored(toVec4(load > 1.0f ? col::warm : col::text), "%s", cpu);
+        const float total = cost.total() * perUnit;
+        float bandsPct = 0.0f;
+        for (int b = 0; b < sp.numBands; ++b) bandsPct += cost.band[b] * perUnit;
+        std::snprintf(t, sizeof(t), "%s%.2f %%", approx, total);
+        ImGui::PushFont(fontBold());
+        const float ty = y + (fh - ImGui::GetFontSize()) * 0.5f;
+        dl->AddText(ImVec2(c.Min.x + labelW, ty), total > 1.0f ? col::warm : col::white, t);
+        const float tw = ImGui::CalcTextSize(t).x;
+        ImGui::PopFont();
+        ImGui::PushFont(fontSmall());
+        std::snprintf(t, sizeof(t), "bands %.2f · oversampling %.2f · modulation %.2f", bandsPct, cost.oversampling * perUnit, cost.modulation * perUnit);
+        dl->PushClipRect(ImVec2(c.Min.x, y), ImVec2(c.Max.x, y + fh), true);
+        dl->AddText(ImVec2(c.Min.x + labelW + tw + 10 * s, y + (fh - ImGui::GetFontSize()) * 0.5f), col::textDim, t);
+        dl->PopClipRect();
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x, y));
+        ImGui::InvisibleButton("##cpuinfo", ImVec2(c.GetWidth(), fh));
         if (ImGui::IsItemHovered()) {
             ImGui::BeginTooltip();
-            ImGui::TextUnformatted("Cost grows with bands x oversampling. Benchmark (one modern desktop core):");
-            if (ImGui::BeginTable("cost", 5, ImGuiTableFlags_Borders)) {
-                const char* hdr[] = {"", "1 band", "2 bands", "3 bands", "6 bands"};
-                for (auto* h : hdr) ImGui::TableSetupColumn(h);
-                ImGui::TableHeadersRow();
-                const float tb[3][4] = {{0.05f, 0.07f, 0.10f, 0.29f}, {0.13f, 0.17f, 0.25f, 0.66f}, {0.23f, 0.32f, 0.48f, 1.32f}};
-                for (int rr = 0; rr < 3; ++rr) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(osNames[rr]);
-                    for (int k = 0; k < 4; ++k) {
-                        ImGui::TableNextColumn();
-                        ImGui::Text("%.2f%%", tb[rr][k]);
-                    }
-                }
-                ImGui::EndTable();
+            ImGui::PushTextWrapPos(360.0f * s);
+            if (live) ImGui::TextUnformatted("Share of one CPU core this module is using right now (measured on the audio thread), split between its parts by their relative cost.");
+            else ImGui::TextUnformatted("Estimated share of one CPU core (the module is off or asleep, so there is nothing to measure).");
+            ImGui::Separator();
+            for (int b = 0; b < sp.numBands; ++b) {
+                const SatBand& q = sp.bands[b];
+                ImGui::TextColored(toVec4(bandColor(b)), "Band %d", b + 1);
+                ImGui::SameLine(70 * s);
+                ImGui::Text("%s%.3f %%   %s%s", approx, cost.band[b] * perUnit, q.enabled ? toString((SatStyle)q.style) : "clean", q.enabled && q.feedback > 0.0f ? " + feedback" : "");
             }
-            ImGui::TextUnformatted("While the gate is closed, Color sleeps and costs nothing.");
+            ImGui::Text("Oversampling filters   %s%.3f %%", approx, cost.oversampling * perUnit);
+            ImGui::Text("Modulation             %s%.3f %%", approx, cost.modulation * perUnit);
+            ImGui::Text("Everything else        %s%.3f %%", approx, cost.base * perUnit);
+            ImGui::Separator();
+            ImGui::TextUnformatted("Cost grows with bands x oversampling; styles differ (the style picker shows each one's factor). "
+                                   "While the gate is closed, Drive sleeps and costs nothing.");
+            ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
         }
     }
