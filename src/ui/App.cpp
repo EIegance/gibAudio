@@ -195,11 +195,27 @@ void App::useShared(SharedState* s) {
     s->params.write(p);
 }
 
+void App::pushMonitorParams() {
+    // Pass-through: no modules, only the monitor volume. The APO already did the work.
+    VoiceParams m = defaultVoiceParams();
+    m.input.channelMode = (int32_t)ChannelMode::MonoLeft;   // APO output is the same on every channel
+    m.denoise.enabled = m.gate.enabled = m.eq.enabled = m.comp.enabled = m.sat.enabled = 0;
+    m.output.gainDb = monGainDb_;
+    m.output.softClip = 1;
+    sharedOwned_->params.write(m);
+}
+
 void App::restartEngine() {
     if (apoMode_) {
         engine_->stop();
         apo_.connect(apoGuid_);
-        apo_.setMonitor(true);
+        if (monitoring()) {   // the engine's capture stream keeps the APO running
+            apo_.setMonitor(false);
+            pushMonitorParams();
+            engine_->start(L"{0.0.1.00000000}." + apoGuid_, monOutId_, nullptr);
+        } else {
+            apo_.setMonitor(true);
+        }
         apoRetryT_ = 0.0;
         useShared(apo_.connected() ? apo_.state() : sharedOwned_.get());
         return;
@@ -216,7 +232,7 @@ void App::restartEngine() {
 void App::apoTick() {
     if (!apo_.connected() && time_ >= apoRetryT_) {
         apoRetryT_ = time_ + 1.0f;
-        apo_.setMonitor(true);
+        if (!monitoring()) apo_.setMonitor(true);
         if (apo_.connect(apoGuid_)) useShared(apo_.state());
     }
     apo_.publish(p);
@@ -238,6 +254,16 @@ void App::apoTick() {
         if (!status.running) status.error = "APO idle: no app is recording from this mic";
     } else {
         status.error = "Waiting for the GibAudio APO (is it installed on this mic?)";
+    }
+    if (monitoring()) {
+        const EngineStatus m = engine_->status();
+        status.renderName = m.renderName;
+        status.renderPeriodMs = m.renderPeriodMs;
+        status.underruns = m.underruns;
+        status.overruns = m.overruns;
+        status.glitches = m.glitches;
+        if (!m.error.empty()) status.error = "Monitor: " + m.error;
+        else if (m.running) status.estLatencyMs = m.estLatencyMs;   // what you hear in the headphones
     }
 }
 
@@ -406,11 +432,52 @@ void App::statusBar(float height) {
     x += comboW + 12.0f * s;
     DrawIcon(dl, Icon::Next, ImVec2(x, p0.y + height * 0.5f), 12.0f * s, col::textFaint);
     x += 14.0f * s;
-    caption("SEND TO");
     if (apoMode_) {
-        dl->AddText(ImVec2(x, textY), col::text, "Every app using this mic (Discord, OBS, games)");
-        x += comboW + 14.0f * s;
+        caption("LISTEN");
+        ImGui::SetCursorScreenPos(ImVec2(x, cy));
+        std::string preview = "Off";
+        for (const auto& d : outputs_)
+            if (d.id == monOutId_) preview = d.name;
+        const float monW = comboW * 0.8f;
+        if (ComboBegin("##mon", preview.c_str(), monW)) {
+            if (ImGui::IsWindowAppearing()) refreshDevices();
+            bool changed = false;
+            if (ImGui::Selectable("Off", monOutId_.empty())) {
+                monOutId_.clear();
+                changed = true;
+            }
+            for (const auto& d : outputs_) {
+                if (looksVirtual(d.name)) continue;   // listening goes to real headphones/speakers
+                if (ImGui::Selectable(d.name.c_str(), d.id == monOutId_)) {
+                    monOutId_ = d.id;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+            if (changed) {
+                restartEngine();
+                markDirty();
+            }
+        }
+        Tip("Hear your processed voice live, exactly as other apps get it.\nUse headphones: speakers will feed back into the mic.\nAdds the usual playback delay (~20 ms) to what you hear, not to what others hear.");
+        x += monW + 8.0f * s;
+        ImGui::SetCursorScreenPos(ImVec2(x, cy));
+        ImGui::SetNextItemWidth(76.0f * s);
+        ImGui::BeginDisabled(monOutId_.empty());
+        if (ImGui::DragFloat("##monvol", &monGainDb_, 0.1f, -30.0f, 12.0f, "%+.1f dB", ImGuiSliderFlags_AlwaysClamp)) {
+            pushMonitorParams();
+            markDirty();
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            monGainDb_ = 0.0f;
+            pushMonitorParams();
+            markDirty();
+        }
+        ImGui::EndDisabled();
+        Tip("Listening volume (only affects what you hear). Drag, Ctrl+click to type, right-click for 0 dB.");
+        x += 76.0f * s + 14.0f * s;
     } else {
+        caption("SEND TO");
         ImGui::SetCursorScreenPos(ImVec2(x, cy));
         deviceCombo("##out", false, comboW);
         Tip("Where the processed voice goes: a virtual cable (so other apps can use it as a mic) or your headphones (to listen).");
@@ -513,6 +580,8 @@ void App::load() {
     if (auto it = kv.find("device.input"); it != kv.end()) inId_ = wide(it->second);
     if (auto it = kv.find("device.output"); it != kv.end()) outId_ = wide(it->second);
     if (auto it = kv.find("device.demo"); it != kv.end()) useDemo_ = it->second == "1";
+    if (auto it = kv.find("monitor.output"); it != kv.end()) monOutId_ = wide(it->second);
+    if (auto it = kv.find("monitor.gain"); it != kv.end()) monGainDb_ = std::clamp((float)std::atof(it->second.c_str()), -30.0f, 12.0f);
     if (auto it = kv.find("device.apo"); it != kv.end()) {
         apoGuid_ = wide(it->second);
         apoMode_ = !apoGuid_.empty();
@@ -536,6 +605,8 @@ void App::save() {
     f << "device.output = " << utf8(outId_) << "\n";
     f << "device.demo = " << (useDemo_ ? 1 : 0) << "\n";
     f << "device.apo = " << (apoMode_ ? utf8(apoGuid_) : std::string()) << "\n";
+    f << "monitor.output = " << utf8(monOutId_) << "\n";
+    f << "monitor.gain = " << monGainDb_ << "\n";
     f << "[ui]\nui.module = " << module << "\n";
     f << "ui.presets.bytag = " << (groupByTag_ ? 1 : 0) << "\n";
     for (int c = 0; c < kNumPresetCats; ++c) {

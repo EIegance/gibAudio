@@ -122,6 +122,14 @@ private:
     std::vector<ApoEndpoint> apoEps_;
     ApoLink apo_;
     double apoRetryT_ = 0.0;
+
+    // Listening in APO mode: the local engine records the mic (Windows runs the APO on
+    // that stream too, so it is already processed) and plays it unchanged, at
+    // monGainDb_, on monOutId_. Empty id = monitoring off.
+    bool monitoring() const { return apoMode_ && !monOutId_.empty(); }
+    void pushMonitorParams();
+    std::wstring monOutId_;
+    float monGainDb_ = 0.0f;
     bool dirty_ = false;
     double dirtyAt_ = 0, time_ = 0;
     int frameNo_ = 0;
