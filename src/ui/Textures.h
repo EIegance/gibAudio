@@ -12,13 +12,14 @@ constexpr int kResWordmark = 400;
 // thumbnail at RCDATA kResIconConcept + N. Choice 0 = the default icon (ICON 1).
 constexpr int kResIconConcept = 500;
 struct IconConcept { const char* name; const char* desc; };
+constexpr int kDefaultIconConcept = 5;   // what ICON 1 (gibaudio.ico) is: scripts/make_icon.py FINAL
 constexpr IconConcept kIconConcepts[] = {
     {"Amber on graphite", "amber gib on a dark rounded tile"},
     {"Ink on amber", "near-black gib on a solid amber tile"},
     {"Amber, no tile", "amber gib on its own with a thin dark edge, no tile"},
     {"Cream, amber dot", "cream gib on a dark rounded tile, only the i-dot in amber"},
     {"Ink on cream", "near-black gib on a warm cream tile"},
-    {"Silver, amber dot", "concept 4 with a subtle brushed-metal sheen on the letters"},
+    {"Silver on graphite", "brushed-silver gib (subtle metal sheen) on a dark rounded tile"},
 };
 constexpr int kWordmarkHeights[] = {26, 33, 39, 46, 52, 65, 78};
 

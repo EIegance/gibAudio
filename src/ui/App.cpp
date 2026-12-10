@@ -1814,7 +1814,7 @@ void App::settingsModal() {
             if (i) ImGui::SameLine(0, 8.0f * s);
             const ImVec2 c0 = ImGui::GetCursorScreenPos();
             ImGui::PushID(i);
-            const bool sel = appIcon_ == i + 1 || (appIcon_ == 0 && i == 0);
+            const bool sel = appIcon_ == i + 1 || (appIcon_ == 0 && i + 1 == kDefaultIconConcept);
             if (ImGui::InvisibleButton("icon", ImVec2(ts + 2 * pad, ts + 2 * pad))) {
                 appIcon_ = i + 1;
                 changed = true;
@@ -1824,11 +1824,12 @@ void App::settingsModal() {
                 dl->AddRect(c0, ImVec2(c0.x + ts + 2 * pad, c0.y + ts + 2 * pad), sel ? col::accent : col::textFaint, 6.0f * s, 0, sel ? 2.0f * s : 1.0f * s);
             if (ImTextureID t = resourceImage(kResIconConcept + i + 1))
                 dl->AddImage(t, ImVec2(c0.x + pad, c0.y + pad), ImVec2(c0.x + pad + ts, c0.y + pad + ts));
-            if (hov) ImGui::SetTooltip("%d  %s\n%s", i + 1, kIconConcepts[i].name, kIconConcepts[i].desc);
+            if (hov)
+                ImGui::SetTooltip("%d  %s%s\n%s", i + 1, kIconConcepts[i].name, i + 1 == kDefaultIconConcept ? "  (default)" : "",
+                                  kIconConcepts[i].desc);
             ImGui::PopID();
         }
-        note("Preview: the window, taskbar and tray icon change right away. The exe and Start menu keep the default "
-             "(concept 1) until one is picked for good.");
+        note("The window, taskbar and tray icon change right away. The exe and Start menu always show the default (5).");
     }
 
     // ---- setup

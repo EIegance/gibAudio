@@ -30,7 +30,7 @@ CREAM_EDGE = '#bdb7a6'
 METAL = [(0.00, '#fbfaf6'), (0.46, '#e7e4dc'), (0.54, '#d2cec4'), (1.00, '#e3e0d8')]
 
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-FINAL = '1'
+FINAL = '5'   # the owner's pick
 
 # In sheet order; the number is also the file name src/ui/res/icons/concept-N.ico
 CONCEPTS = {
@@ -44,8 +44,8 @@ CONCEPTS = {
               tile=CHARCOAL, edge=EDGE, glyph=CREAM, dot=AMBER),
     '5': dict(name='Ink on cream', desc='near-black gib on a warm cream tile',
               tile=CREAM, edge=CREAM_EDGE, glyph=INK),
-    '6': dict(name='Silver, amber dot', desc='concept 4 with a subtle brushed-metal sheen on the letters',
-              tile=CHARCOAL, edge=EDGE, glyph='metal', dot=AMBER),
+    '6': dict(name='Silver on graphite', desc='brushed-silver gib (subtle metal sheen) on a dark rounded tile',
+              tile=CHARCOAL, edge=EDGE, glyph='metal'),
 }
 for _n, _c in CONCEPTS.items():
     _c['label'] = '%s  %s' % (_n, _c['name'])
