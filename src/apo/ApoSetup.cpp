@@ -1112,7 +1112,7 @@ bool RestoreProtectedAudioDG() {
 // ------------------------------------------------------------------ options
 
 struct Options {
-    std::wstring command, endpoint, slot = L"efx", dll, log;
+    std::wstring command, endpoint, slot = L"sfx", dll, log;
     bool force = false, all = false, allowUnsigned = false, fullRestart = false, dryRun = false, help = false;
 };
 
@@ -1122,7 +1122,7 @@ void PrintUsage() {
         L"Usage:\n"
         L"  GibApoSetup list [--all]\n"
         L"  GibApoSetup status\n"
-        L"  GibApoSetup install <endpoint> [--slot efx|sfx|mfx] [--force] [--allow-unsigned]\n"
+        L"  GibApoSetup install <endpoint> [--slot sfx|mfx|efx] [--force] [--allow-unsigned]\n"
         L"                                 [--full-restart] [--dll <path>] [--dry-run]\n"
         L"  GibApoSetup uninstall <endpoint> | --all   [--full-restart]\n"
         L"  GibApoSetup update [--dll <path>] [--full-restart]\n"
@@ -1130,7 +1130,7 @@ void PrintUsage() {
         L"  <endpoint>        \"{{guid}}\" or a full MMDevice id \"{{0.0.1.00000000}}.{{guid}}\" (see 'list')\n"
         L"  --all             list: include inactive endpoints. uninstall: every endpoint with a\n"
         L"                    backup, then DllUnregisterServer and delete the installed DLL\n"
-        L"  --slot            FX slot to install into (default efx)\n"
+        L"  --slot            FX slot to install into (default sfx; efx is not honored by every driver)\n"
         L"  --force           overwrite a slot that already holds another CLSID\n"
         L"  --allow-unsigned  set HKLM\\{}\\{}=1 (unsigned APOs)\n"
         L"  --full-restart    also restart AudioEndpointBuilder (otherwise only if the DLL stays locked)\n"

@@ -78,8 +78,8 @@ The same `VoiceChain` runs in several hosts:
   at any rate/channel count (input = output format), processes in place, and writes the
   mono voice to every channel (so the M-Track's "left-only stereo" becomes dual-mono).
 - Installed by `GibAudioApoSetup.exe` (elevated) into the capture endpoint's `FxProperties`.
-  The default slot is **EFX** (endpoint effect: one instance per endpoint, no matter how
-  many apps record). SFX/MFX are optional. It backs up the previous values and restarts
+  The default slot is **SFX** (stream effect, one instance per recording app, the
+  slot Equalizer APO uses). EFX was not honored by the USB Audio class driver in testing. It backs up the previous values and restarts
   `Audiosrv`. The DLL is copied to `%ProgramFiles%\GibAudio` because `audiodg.exe` runs as
   LocalService and can't read user drives.
 - UI link: the APO creates the named section `Global\GibAudio.<endpoint-guid>`
@@ -90,6 +90,8 @@ The same `VoiceChain` runs in several hosts:
   if the owner goes quiet for 0.5 s.
 - Persistence: the UI saves `%ProgramData%\GibAudio\endpoints\<guid>.ini`; the APO loads it
   when it creates a fresh section, so the mic is processed from boot without the UI.
+- `audiodg` creates APOs through COM aggregation (an outer unknown), so `GibApo`
+  implements a non-delegating IUnknown.
 - `APOProcess` is real-time safe: no allocation, no locks. Silent buffers stay silent
   (flag passthrough) while the chain is idle.
 - `tests/apo_host_test.cpp` drives the DLL exactly like the audio engine does, with no
