@@ -26,7 +26,7 @@ const LayoutInfo kLayouts[kNumLayouts] = {
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
     {"Mini", "A small always-on-top strip or tile.", true},
     {"Dashboard", "Mic and playback side by side.", true},
-    {"Console", "The chain as channel strips.", false},
+    {"Console", "The chain as channel strips.", true},
     {"Playback v2", "Reorganised playback page (classic mic page).", true},
 };
 
@@ -58,11 +58,12 @@ bool Layouts::middle(App& a, const ImRect& area, float dt) {
     switch (a.layout_) {
     case kLayoutPedalboard: pedalboard(a, area, dt); return true;
     case kLayoutRack: rack(a, area, dt); return true;
+    case kLayoutConsole: console(a, area, dt); return true;
     default: return false;
     }
 }
 
-bool Layouts::wantSpectra(const App& a) { return (a.layout_ == kLayoutPedalboard || a.layout_ == kLayoutRack || a.layout_ == kLayoutDashboard) && a.page == 0; }
+bool Layouts::wantSpectra(const App& a) { return (a.layout_ == kLayoutPedalboard || a.layout_ == kLayoutRack || a.layout_ == kLayoutDashboard || a.layout_ == kLayoutConsole) && a.page == 0; }
 
 bool Layouts::settingsUi(App& a, float width, float height) {
     const float s = S();
