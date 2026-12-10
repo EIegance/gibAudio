@@ -44,6 +44,9 @@ struct Layouts {
     static void pedalboard(App& a, const ImRect& area, float dt);    // Pedalboard.cpp
     static void sidebar(App& a, float dt);                           // Sidebar.cpp (whole window)
     static void mini(App& a, float dt);                              // Mini.cpp (whole window)
+    static void rack(App& a, const ImRect& area, float dt);          // Rack.cpp
+    static void rackLoad(const std::map<std::string, std::string>& kv);
+    static std::string rackSave();
     static void playback2(App& a, const ImRect& area);               // PlaybackView.cpp (playback page v2)
     static ImRect pbResponsePlot(App& a, ImDrawList* dl, const ImRect& panel, const char* title);   // PlaybackView.cpp
     static void pbPresetButtons(App& a, const ImRect& r);            // PlaybackView.cpp
@@ -76,6 +79,9 @@ struct Layouts {
         const char* tip;
     };
     static int keyKnobs(App& a, int module, KeyKnob out[3]);
+    // Rack.cpp: a value box that edits like a knob; IN | GATE | GR | OUT in one row.
+    static bool valueField(const KeyKnob& k, float width, ImU32 color = 0);
+    static void meterBridge(App& a, const ImRect& r);
 };
 
 } // namespace gib::ui

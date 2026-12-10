@@ -20,7 +20,7 @@ struct LayoutInfo {
 // Indexed by LayoutId. Listed in Settings in this order.
 const LayoutInfo kLayouts[kNumLayouts] = {
     {"Classic", "Top bar, chain strip, one module at a time.", true},
-    {"Rack", "Every module as a rack unit in one column.", false},
+    {"Rack", "Every module as a rack unit in one column.", true},
     {"Simple", "Four macro knobs and voice tiles.", false},
     {"Sidebar", "Chain and presets in a left rail.", true},
     {"Pedalboard", "Modules as stompboxes; the open one on the bench.", true},
@@ -53,11 +53,12 @@ bool Layouts::middle(App& a, const ImRect& area, float dt) {
     }
     switch (a.layout_) {
     case kLayoutPedalboard: pedalboard(a, area, dt); return true;
+    case kLayoutRack: rack(a, area, dt); return true;
     default: return false;
     }
 }
 
-bool Layouts::wantSpectra(const App& a) { return a.layout_ == kLayoutPedalboard && a.page == 0; }
+bool Layouts::wantSpectra(const App& a) { return (a.layout_ == kLayoutPedalboard || a.layout_ == kLayoutRack) && a.page == 0; }
 
 bool Layouts::settingsUi(App& a, float width, float height) {
     const float s = S();
@@ -106,8 +107,9 @@ bool Layouts::settingsUi(App& a, float width, float height) {
 void Layouts::load(App&, const std::map<std::string, std::string>& kv) {
     pedalLoad(kv);
     miniLoad(kv);
+    rackLoad(kv);
 }
 
-std::string Layouts::save(const App&) { return pedalSave() + miniSave(); }
+std::string Layouts::save(const App&) { return pedalSave() + miniSave() + rackSave(); }
 
 } // namespace gib::ui
