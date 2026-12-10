@@ -74,11 +74,12 @@ const ModuleInfo kModules[kNumModules] = {
      "2. Choose that channel (or click \"Use that\" when GibAudio suggests one).\n"
      "3. Set GAIN so loud speech peaks around -12 dB on the IN meter.\n\n"
      "Invert polarity flips the waveform; leave it off unless you mix this mic with another one."},
-    {"DENOISE", "DENOISE", "Learns your room's steady noise, then turns down only the bands where nothing but noise is present.",
+    {"DENOISE", "DENOISE", "Learns your room's steady noise, then removes it - also underneath your voice and in the tails of words, which a gate can't do.",
      "1. Stay quiet and click LEARN NOISE: 4 seconds of room noise (fans, hiss, hum) are measured.\n"
-     "2. REDUCTION sets how far a noise-only band is turned down.\n"
-     "3. MARGIN sets how far above the learned floor a band must be before it's left alone.\n\n"
-     "Zero latency and gentle by design: it reduces steady noise, it won't remove keyboard clicks (the Gate helps there)."},
+     "2. REDUCTION sets how far the noise is turned down.\n"
+     "3. Noise still audible behind your voice? Raise SENSITIVITY. Voice sounds thin or watery? Lower it.\n"
+     "4. RELEASE sets how quickly noise is pulled down again as a word fades.\n\n"
+     "Adds ~11 ms delay (QUALITY) or ~5 ms (FAST). Works on steady noise; keyboard clicks are a job for the Gate."},
     {"GATE", "NOISE GATE", "Mutes the mic between phrases. Opens above OPEN, closes below CLOSE after the hold time.",
      "1. Stay quiet, click \"Set from noise floor\" (or drag the OPEN line just above the background noise).\n"
      "2. Talk: the gate should open instantly and stay open between words. If word endings get cut, raise HOLD or RELEASE.\n"

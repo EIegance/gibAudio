@@ -48,7 +48,8 @@ void VoiceChain::setParams(const VoiceParams& p) {
 }
 
 float VoiceChain::latencySamples() const {
-    return p_.sat.enabled && !p_.bypassAll ? sat_.latencySamples() : 0.0f;
+    if (p_.bypassAll) return 0.0f;
+    return (p_.sat.enabled ? sat_.latencySamples() : 0.0f) + (float)denoise_.latencySamples();
 }
 
 void VoiceChain::process(const float* in, int inCh, float* out, int outCh, int frames, SharedState* tel) {

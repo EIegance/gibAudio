@@ -81,7 +81,9 @@ int main() {
     p.denoise.enabled = 1;
     p.denoise.learned = 1;
     for (auto& f : p.denoise.floorDb) f = -70.0f;
-    row("denoise (10 bands)", p);
+    row("denoise, spectral (quality, 512)", p);
+    p.denoise.quality = 0;
+    row("denoise, spectral (fast, 256)", p);
 
     for (int os = 0; os <= 2; ++os) {
         for (int bands : {1, 2, 3, 6}) {

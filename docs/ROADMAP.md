@@ -9,7 +9,7 @@
 - [x] ImGui UI: gate scope with draggable thresholds, EQ with live spectrum + draggable nodes,
       compressor transfer curve + GR history, Color band view with per-band CPU readout
 - [x] Factory presets (chain + per-module teaching presets), user presets
-- [x] Upward leveler in the compressor, learned-profile denoiser
+- [x] Upward leveler in the compressor (with below-floor push-down), learned-profile spectral denoiser
 - [ ] A/B compare
 - [ ] Tray icon, start with Windows, start minimized
 

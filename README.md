@@ -19,11 +19,14 @@ while you game.
 - **8-band EQ**: bell, shelves, low/high cut (12–48 dB/oct), notch, drawn over a
   live pre/post spectrum with draggable nodes.
 - **Compressor + Leveler**: soft knee, auto makeup, parallel mix. The Leveler lifts
-  quiet speech toward a target (e.g. -30 dB) but never boosts anything below a floor,
-  so background noise stays down. The gain map shows the leveling window and the
-  protected noise zone, and the history shows boost and reduction.
-- **Denoise**: learns your room's noise in 4 seconds, then gently turns down only the
-  bands where nothing but noise is present (10-band dynamic EQ, ~0.15% CPU).
+  quiet speech toward a target (e.g. -30 dB), never boosts anything below a floor, and
+  pushes sounds under the floor (room noise, breaths, distant sounds) further down with
+  a gentle expander that fades instead of chopping. The gain map shows the leveling
+  window and the push-down zone; the history shows boost and reduction.
+- **Denoise**: learns your room's noise in 4 seconds, then removes it with a spectral
+  noise reducer (~250 frequency slices, Wiener gain with decision-directed SNR), so
+  noise is reduced *under* your voice and in word tails, not only in pauses like a
+  gate. ~0.25% CPU; adds ~11 ms (Quality) or ~5 ms (Fast) latency while on.
 - **Presets**: 18 full-chain voice presets (podcast, streamer, deep/bright voice,
   noisy room, whisper, vintage, telephone...) plus teaching presets for every module,
   and your own presets. Undo/redo (Ctrl+Z / Ctrl+Y) for every change, reset per knob,
@@ -56,7 +59,8 @@ Measured with `gibdsp_bench` (mono, 48 kHz, 10 ms blocks, one desktop core):
 | Color, 1 band, 2x oversampling | ~0.13% |
 | Color, 6 bands, 4x oversampling (worst case) | ~1.3% |
 
-The DSP adds **zero latency** except Color's oversampling (~0.65 ms at 2x). The UI
+The DSP adds **zero latency** except Denoise (~5/11 ms, Fast/Quality, only while it is
+on) and Color's oversampling (~0.65 ms at 2x). The UI
 caps itself at 60 fps (30 in the background), draws nothing while minimized, and
 the audio thread stops producing visualization data when no one is looking.
 

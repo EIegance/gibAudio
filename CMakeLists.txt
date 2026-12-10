@@ -90,3 +90,7 @@ target_link_libraries(gibdsp_tests PRIVATE gibdsp)
 target_compile_definitions(gibdsp_tests PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_executable(gibdsp_bench tests/dsp_bench.cpp)
 target_link_libraries(gibdsp_bench PRIVATE gibdsp)
+# Renders the synthetic voice through every preset and reports loudness/GR.
+add_executable(preset_loudness tests/preset_loudness.cpp)
+target_link_libraries(preset_loudness PRIVATE gibdsp)
+target_compile_definitions(preset_loudness PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

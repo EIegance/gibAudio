@@ -6,7 +6,7 @@
 
 namespace gib {
 
-constexpr uint32_t kParamsSchema = 2;
+constexpr uint32_t kParamsSchema = 3;
 
 enum class ChannelMode : int32_t { MonoLeft = 0, MonoRight, MonoSum, Count };
 
@@ -67,21 +67,28 @@ struct CompParams {
     float maxBoostDb = 12.0f;
     float floorDb = -50.0f;       // below this: no boost (6 dB fade-out under it)
     float detectorMs = 10.0f;     // level detector release; larger = smoother, slower
+    // ...and below the floor quiet sounds (room noise, breaths, far-off sounds) are
+    // turned DOWN: a gentle expander, belowRatio:1 (1 = off), at most belowRangeDb.
+    float belowRatio = 2.0f;
+    float belowRangeDb = 12.0f;
 };
 
-// Learned-profile noise reducer: a 10-band dynamic EQ (zero latency) that turns
-// down bands sitting near the room's noise floor, leaving bands with voice alone.
-constexpr int kDenoiseBands = 10;
-inline constexpr float kDenoiseBandHz[kDenoiseBands] = {63, 125, 250, 500, 1000, 2000, 4000, 7000, 10500, 15000};
+// Learned-profile spectral noise reducer (STFT, see Denoiser.h). The noise profile
+// is stored per band (log-spaced, ~1/3 octave), independent of the FFT size.
+constexpr int kDenoiseBands = 32;
+inline constexpr float kDenoiseBandHz[kDenoiseBands] = {
+    50,   61,   74,   89,   108,  131,  159,  193,  234,  284,  345,  418,  507,  616,  747,  906,
+    1099, 1334, 1618, 1963, 2382, 2890, 3506, 4253, 5160, 6260, 7595, 9214, 11178, 13561, 16453, 19961};
 
 struct DenoiseParams {
     int32_t enabled = 0;
-    float reductionDb = 10.0f;    // max attenuation of a band that's at the noise floor
-    float marginDb = 6.0f;        // bands this far above their floor are untouched
-    float attackMs = 4.0f;        // how fast a band opens when voice appears
-    float releaseMs = 120.0f;     // how fast it settles back down
+    float reductionDb = 10.0f;    // most a noise-only frequency is turned down
+    float marginDb = 3.0f;        // sensitivity: treat everything up to this far above the learned noise as noise
+    float attackMs = 2.0f;        // how fast a frequency opens when voice appears in it
+    float releaseMs = 40.0f;      // how fast it is turned back down after the voice leaves it
+    int32_t quality = 1;          // 0 = fast (256-point FFT, ~5 ms), 1 = quality (512, ~11 ms)
     int32_t learned = 0;          // 0 = no profile yet (module does nothing)
-    float floorDb[kDenoiseBands] = {-90, -90, -90, -90, -90, -90, -90, -90, -90, -90};
+    float floorDb[kDenoiseBands] = {-90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90, -90};
 };
 
 enum class SatStyle : int32_t { WarmTube = 0, Tape, TubeDrive, SoftClip, HardClip, Foldback, Count };

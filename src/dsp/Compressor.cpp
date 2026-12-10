@@ -3,7 +3,16 @@
 
 namespace gib {
 
-float Compressor::staticCurveDb(const CompParams& p, float x) {
+float Compressor::belowFloorCutDb(const CompParams& p, float x) {
+    if (!p.upEnabled || x >= p.floorDb || p.belowRatio <= 1.0f) return 0.0f;
+    return std::min((p.floorDb - x) * (p.belowRatio - 1.0f), std::max(0.0f, p.belowRangeDb));
+}
+
+static float curveWithoutCut(const CompParams& p, float x);
+
+float Compressor::staticCurveDb(const CompParams& p, float x) { return curveWithoutCut(p, x) - Compressor::belowFloorCutDb(p, x); }
+
+static float curveWithoutCut(const CompParams& p, float x) {
     // ---- downward section (soft knee)
     const float T = p.thresholdDb, R = std::max(1.0f, p.ratio), W = std::max(0.0f, p.kneeDb);
     const float d = x - T;
@@ -43,6 +52,7 @@ void Compressor::prepare(double fs) {
 
 void Compressor::reset() {
     state_ = 0.0f;
+    cut_ = 0.0f;
     env_ = 0.0f;
     grPeak_ = 0.0f;
 }
@@ -52,6 +62,11 @@ void Compressor::setParams(const CompParams& p) {
     attCoef_ = onePoleCoef(std::max(0.05f, p.attackMs), fs_);
     relCoef_ = onePoleCoef(std::max(1.0f, p.releaseMs), fs_);
     detCoef_ = onePoleCoef(std::clamp(p.detectorMs, 1.0f, 200.0f), fs_);
+    // The below-floor cut lets go as fast as the attack when speech comes back, and
+    // settles in at the release speed (never faster than 40 ms), so word tails fade
+    // instead of being chopped like a gate.
+    cutOpenCoef_ = onePoleCoef(std::max(0.5f, p.attackMs), fs_);
+    cutCloseCoef_ = onePoleCoef(std::max(40.0f, p.releaseMs), fs_);
     makeupLin_ = dbToLin(effectiveMakeupDb(p));
 }
 
@@ -66,13 +81,17 @@ void Compressor::process(float* x, int n) {
         // so the upward section doesn't chase zero crossings.
         env_ = a > env_ ? a : env_ * detCoef_;
         const float xDb = 20.0f * std::log10(std::max(env_, 1e-6f));
-        const float target = staticCurveDb(p_, xDb) - xDb;   // < 0 cut, > 0 boost
+        const float target = curveWithoutCut(p_, xDb) - xDb;   // < 0 cut, > 0 boost
         // Gain going down (more reduction / less boost) uses attack, going up uses release.
         const float coef = target < state_ ? attCoef_ : relCoef_;
         state_ = coef * state_ + (1.0f - coef) * target;
-        grMin = std::min(grMin, state_);
-        grMax = std::max(grMax, state_);
-        const float g = dbToLin(state_) * makeupLin_;
+        const float cutTarget = belowFloorCutDb(p_, xDb);
+        const float cc = cutTarget > cut_ ? cutCloseCoef_ : cutOpenCoef_;
+        cut_ = cc * cut_ + (1.0f - cc) * cutTarget;
+        const float total = state_ - cut_;
+        grMin = std::min(grMin, total);
+        grMax = std::max(grMax, total);
+        const float g = dbToLin(total) * makeupLin_;
         x[i] = in * (mix * g + (1.0f - mix));
     }
     grPeak_ = grMin < -0.01f ? grMin : grMax;   // report reduction if any, else boost

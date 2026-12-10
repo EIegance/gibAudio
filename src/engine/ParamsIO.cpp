@@ -52,6 +52,7 @@ template <typename V> void visit(VoiceParams& p, V&& v) {
     v("denoise.margin", p.denoise.marginDb);
     v("denoise.attack", p.denoise.attackMs);
     v("denoise.release", p.denoise.releaseMs);
+    v("denoise.quality", p.denoise.quality);
     v("denoise.learned", p.denoise.learned);
     for (int i = 0; i < kDenoiseBands; ++i) v("denoise.floor" + std::to_string(i + 1), p.denoise.floorDb[i]);
 
@@ -92,6 +93,8 @@ template <typename V> void visit(VoiceParams& p, V&& v) {
     v("comp.up.ratio", p.comp.upRatio);
     v("comp.up.maxboost", p.comp.maxBoostDb);
     v("comp.up.floor", p.comp.floorDb);
+    v("comp.up.belowratio", p.comp.belowRatio);
+    v("comp.up.belowrange", p.comp.belowRangeDb);
     v("comp.detector", p.comp.detectorMs);
 
     v("color.on", p.sat.enabled);
@@ -160,6 +163,13 @@ void deserializeParams(const std::string& text, VoiceParams& p) {
         else
             value = (int32_t)std::strtol(it->second.c_str(), nullptr, 10);
     });
+    // Noise profiles from before the spectral denoiser had 10 bands with another
+    // meaning: drop them (the user re-learns in 4 seconds).
+    if (kv.count("denoise.floor1") && !kv.count("denoise.floor" + std::to_string(kDenoiseBands))) {
+        const DenoiseParams d;
+        p.denoise.learned = 0;
+        for (int b = 0; b < kDenoiseBands; ++b) p.denoise.floorDb[b] = d.floorDb[b];
+    }
 }
 
 } // namespace gib

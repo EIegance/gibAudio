@@ -101,7 +101,7 @@ struct Telemetry {
 };
 
 struct SharedState {
-    static constexpr uint32_t kMagic = 0x47494232;   // "GIB2" (bump on layout change)
+    static constexpr uint32_t kMagic = 0x47494233;   // "GIB3" (bump on layout change)
     uint32_t magic = kMagic;
     uint32_t size = sizeof(SharedState);
 

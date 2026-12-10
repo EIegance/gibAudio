@@ -361,7 +361,10 @@ bool App::selfTest(const std::wstring& logPath) {
                 if (k.rfind("comp.", 0) == 0) ++nComp;
                 else onlyComp = false;
             }
-            check(onlyComp && nComp == 15, "a comp preset file holds all comp.* keys and nothing else (" + std::to_string(nComp) + " keys)");
+            int nWant = 0;
+            for (const auto& [k, v] : parseKeyValues(serializeParams(defaultVoiceParams())))
+                if (k.rfind("comp.", 0) == 0) ++nWant;
+            check(onlyComp && nComp == nWant, "a comp preset file holds all comp.* keys and nothing else (" + std::to_string(nComp) + " keys)");
             check(kv.count("preset.name") && kv.count("preset.category") && kv.at("preset.category") == "comp" && kv.count("preset.description") &&
                       kv.count("preset.tags") && kv.count("preset.author"),
                   "with the five header keys");

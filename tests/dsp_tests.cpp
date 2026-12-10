@@ -1,4 +1,5 @@
 // GibAudio - offline DSP tests. Exit code = number of failures.
+#include "dsp/Biquad.h"
 #include "dsp/TestSignal.h"
 #include "dsp/VoiceChain.h"
 #include "engine/ParamsIO.h"
@@ -147,7 +148,7 @@ static void testCompressorCurve() {
 }
 
 static void testLeveler() {
-    std::printf("compressor leveler (upward) curve + floor protection\n");
+    std::printf("compressor leveler: lift inside the window, push down below the floor\n");
     CompParams p;
     p.thresholdDb = -10;
     p.ratio = 3;
@@ -159,16 +160,23 @@ static void testLeveler() {
     p.floorDb = -50;
     CHECK(near(Compressor::staticCurveDb(p, -40), -35, 1e-3), "boost half way: %.2f", Compressor::staticCurveDb(p, -40));
     CHECK(near(Compressor::staticCurveDb(p, -20), -20, 1e-3), "inside window untouched");
-    CHECK(near(Compressor::staticCurveDb(p, -60), -60, 1e-3), "noise below floor not boosted");
+    // Below the floor: never boosted, pushed down 2:1 (10 dB under -> 20 dB under), capped at 12 dB.
+    CHECK(near(Compressor::staticCurveDb(p, -60), -70, 1e-3), "below floor pushed down: %.2f", Compressor::staticCurveDb(p, -60));
+    CHECK(near(Compressor::staticCurveDb(p, -80), -92, 1e-3), "below-floor cut capped at range");
+    {
+        CompParams q = p;
+        q.belowRatio = 1;
+        CHECK(near(Compressor::staticCurveDb(q, -60), -60, 1e-3), "below ratio 1:1 = off, noise left alone");
+    }
     CHECK(near(Compressor::staticCurveDb(p, 0), -10 + 10.0f / 3, 1e-3), "downward still works");
 
-    // Dynamic: a steady -40 dBFS sine gets lifted ~5 dB; a -65 dBFS one stays put.
+    // Dynamic: a steady -40 dBFS sine gets lifted ~5 dB; a -65 dBFS one is turned down 12 dB.
     const double fs = 48000;
     p.autoMakeup = 0;
     p.attackMs = 5;
     p.releaseMs = 50;
     p.detectorMs = 20;
-    for (auto [amp, want] : {std::pair{0.01f, 5.0}, std::pair{0.00056f, 0.0}}) {
+    for (auto [amp, want] : {std::pair{0.01f, 5.0}, std::pair{0.00056f, -12.0}}) {
         Compressor c;
         c.prepare(fs);
         c.setParams(p);
@@ -216,6 +224,25 @@ static void testDenoiser() {
         d.process(x, n);
     }, 0.1f);
     CHECK(g > -1.0, "voice band kept: %.2f dB", g);
+
+    // The point of a spectral denoiser: noise is reduced *while* the voice is there.
+    // Tone at 300 Hz + noise; measure what's left above 3 kHz (noise only).
+    Biquad hpIn[2], hpOut[2];
+    for (int s = 0; s < 2; ++s) hpIn[s].c = hpOut[s].c = design::highpass(fs, 3000, 0.707);
+    double nIn = 0, nOut = 0;
+    for (int i = 0; i < (int)fs * 2 / kSubBlock; ++i) {
+        float in[kSubBlock];
+        for (int k = 0; k < kSubBlock; ++k) blk[k] = 0.1f * (float)std::sin(2 * kPi * 300 * (i * kSubBlock + k) / fs) + noise();
+        std::copy(blk, blk + kSubBlock, in);
+        d.process(blk, kSubBlock);
+        for (int k = 0; k < kSubBlock; ++k) {
+            const double a = hpIn[1].process(hpIn[0].process(in[k])), b = hpOut[1].process(hpOut[0].process(blk[k]));
+            if (i > (int)fs / kSubBlock) { nIn += a * a; nOut += b * b; }
+        }
+    }
+    const double under = 10 * std::log10(nOut / nIn);
+    CHECK(under < -6.0, "noise under the voice reduced by %.1f dB", under);
+    CHECK(d.latencySamples() == 512, "latency reported: %d", d.latencySamples());
 }
 
 static void testPresetFiles() {

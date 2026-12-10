@@ -260,7 +260,7 @@ void denoiseView(App& a) {
 
     // ---- profile display
     const ImRect prR(top.Min, ImVec2(top.Max.x - learnW - gap, top.Max.y));
-    const ImRect r = Panel(dl, prR, "NOISE PROFILE  ·  10 BANDS");
+    const ImRect r = Panel(dl, prR, "NOISE PROFILE  ·  32 BANDS");
     PlotFrame(dl, r);
     dl->PushClipRect(r.Min, r.Max, true);
     const FreqAxis fx{r.Min.x, r.Max.x, 40.0f, 22000.0f};
@@ -329,7 +329,7 @@ void denoiseView(App& a) {
     PlotFrameBorder(dl, r);
     {
         float lx = prR.Max.x;
-        PanelLegend(dl, prR, lx, withAlpha(ac, 120), "floor + margin (dashed)");
+        PanelLegend(dl, prR, lx, withAlpha(ac, 120), "floor + sensitivity (dashed)");
         PanelLegend(dl, prR, lx, ac, "learned noise floor");
         PanelLegend(dl, prR, lx, IM_COL32(170, 182, 204, 170), "live level");
     }
@@ -392,11 +392,11 @@ void denoiseView(App& a) {
         const ImRect c = Panel(dl, pr, "AMOUNT");
         KnobRow row(c, 2);
         row.place();
-        ch |= Knob("red", "REDUCTION", &d.reductionDb, 0, 24, 10, Unit::Db, Scale::Linear,
-                   row.style("How far a band is turned down when only noise is in it. 6-12 dB sounds natural; more can sound hollow."));
+        ch |= Knob("red", "REDUCTION", &d.reductionDb, 0, 30, 10, Unit::Db, Scale::Linear,
+                   row.style("How far noise is turned down, also underneath your voice. 8-14 dB sounds natural; more can sound watery."));
         row.place();
-        ch |= Knob("margin", "MARGIN", &d.marginDb, 1, 20, 6, Unit::Db, Scale::Linear,
-                   row.style("How far above the learned floor a band must rise before it's left completely alone. Raise it if noise 'breathes' behind your voice."));
+        ch |= Knob("margin", "SENSITIVITY", &d.marginDb, 0, 15, 3, Unit::Db, Scale::Linear,
+                   row.style("Treat everything up to this far above the learned noise as noise. Raise it if noise remains behind your voice; lower it if your voice sounds thin or watery."));
         bx = pr.Max.x + gap;
     }
     {
@@ -404,18 +404,39 @@ void denoiseView(App& a) {
         const ImRect c = Panel(dl, pr, "TIMING");
         KnobRow row(c, 2);
         row.place();
-        ch |= Knob("att", "ATTACK", &d.attackMs, 0.5f, 50, 4, Unit::Ms, Scale::Log, row.style("How fast a band opens when your voice appears in it."));
+        ch |= Knob("att", "ATTACK", &d.attackMs, 0.5f, 50, 2, Unit::Ms, Scale::Log, row.style("How fast a frequency opens when your voice appears in it."));
         row.place();
-        ch |= Knob("rel", "RELEASE", &d.releaseMs, 10, 1000, 120, Unit::Ms, Scale::Log, row.style("How fast a band settles back down after your voice leaves it."));
+        ch |= Knob("rel", "RELEASE", &d.releaseMs, 10, 500, 40, Unit::Ms, Scale::Log,
+                   row.style("How fast noise is pulled back down as a word fades. Shorter = cleaner word endings; too short can sound grainy."));
+        bx = pr.Max.x + gap;
+    }
+    {
+        const ImRect pr(ImVec2(bx, by), ImVec2(bx + knobPanelW(2), area.Max.y));
+        const ImRect c = Panel(dl, pr, "QUALITY");
+        static const char* const q[] = {"Fast", "Quality"};
+        int qi = d.quality ? 1 : 0;
+        const float w = c.GetWidth() - 24.0f * S();
+        ImGui::SetCursorScreenPos(ImVec2(c.Min.x + 12.0f * S(), c.GetCenter().y - ImGui::GetFrameHeight()));
+        if (Segmented("quality", &qi, q, 2, w)) {
+            d.quality = qi;
+            ch = true;
+        }
+        Tip("Fast: 256-point analysis, ~5 ms delay, coarser.\nQuality: 512-point analysis, ~11 ms delay, cleaner on low voices and hum.");
+        char lat[64];
+        std::snprintf(lat, sizeof(lat), "adds ~%.1f ms delay", (d.quality ? 512.0f : 256.0f) * 1000.0f / a.sampleRate());
+        ImGui::PushFont(fontSmall());
+        const ImVec2 ts = ImGui::CalcTextSize(lat);
+        dl->AddText(ImVec2(c.GetCenter().x - ts.x * 0.5f, c.GetCenter().y + 8.0f * S()), col::textDim, lat);
+        ImGui::PopFont();
         bx = pr.Max.x + gap;
     }
     {
         const ImRect pr(ImVec2(bx, by), area.Max);
         const ImRect c = Panel(dl, pr, "HOW IT WORKS");
-        panelText(c, "The spectrum is split into 10 bands. Each band is compared with the noise floor learned from your room. "
-                     "A band sitting at its floor contains only noise right now and is turned down by up to REDUCTION. "
-                     "A band where your voice is at least MARGIN above the floor is left alone.\n\n"
-                     "Zero added latency. It reduces steady noise (fans, hiss, hum); use the Gate for silence between phrases.");
+        panelText(c, "Your voice is split into ~250 narrow frequency slices. Each slice is compared with the noise learned from your room: "
+                     "slices that are mostly noise are turned down by up to REDUCTION, slices carrying your voice stay open. "
+                     "Because voice and noise rarely share the same slice, noise is reduced underneath your words and in their tails, not only in pauses.\n\n"
+                     "Best on steady noise (fans, PC, AC, hiss, hum). QUALITY adds ~11 ms delay, FAST ~5 ms.");
     }
     if (ch) a.commit();
 }
@@ -980,7 +1001,7 @@ void compView(App& a) {
             const ImVec2 ts = ImGui::CalcTextSize(t);
             if (ts.x < x1 - x0 - 4 * s) dl->AddText(ImVec2(std::floor((x0 + x1 - ts.x) * 0.5f), tr.Min.y + 5 * s), colr, t);
         };
-        zoneLabel(tr.Min.x, xf, "PROTECTED NOISE ZONE", "NOISE", IM_COL32(244, 130, 138, 230));
+        zoneLabel(tr.Min.x, xf, c.belowRatio > 1.0f && c.belowRangeDb > 0.0f ? "QUIET SOUNDS PUSHED DOWN" : "PROTECTED NOISE ZONE", "NOISE", IM_COL32(244, 130, 138, 230));
         zoneLabel(xf, xt, "LEVELING WINDOW", "LEVEL", col::boost);
     }
     for (float d = lo; d <= 0.0f; d += 10.0f) {
@@ -1211,10 +1232,10 @@ void compView(App& a) {
         PlotFrameBorder(dl, gr);
     }
 
-    // ---- controls: compressor (8 knobs + toggle) | leveler (toggle + 4 knobs)
+    // ---- controls: compressor (8 knobs + toggle) | leveler (toggle + 6 knobs)
     const float by = top.Max.y + gap;
     const float toggleCol = std::floor(112 * s);
-    const float cell = std::floor(std::min(84 * s, (area.GetWidth() - gap - 32 * s - 2 * toggleCol) / 12.0f));
+    const float cell = std::floor(std::min(84 * s, (area.GetWidth() - gap - 32 * s - 2 * toggleCol) / 14.0f));
     const float compW = 8 * cell + toggleCol + 16 * s;
     {
         const ImRect pr(ImVec2(area.Min.x, by), ImVec2(area.Min.x + compW, area.Max.y));
@@ -1248,15 +1269,15 @@ void compView(App& a) {
     }
     {
         const ImRect pr(ImVec2(area.Min.x + compW + gap, by), area.Max);
-        const ImRect pc = Panel(dl, pr, "LEVELER  ·  LIFTS QUIET SPEECH", col::boost);
+        const ImRect pc = Panel(dl, pr, "LEVELER  ·  EVENS SPEECH, PUSHES QUIET SOUNDS DOWN", col::boost);
         setAccent(col::boost);
         const float fh = ImGui::GetFrameHeight();
         ImGui::SetCursorScreenPos(ImVec2(pc.Min.x + 2 * s, pc.GetCenter().y - fh - 2 * s));
-        ch |= Toggle("Leveler", &c.upEnabled, "Upward compression: speech between FLOOR and TARGET is lifted towards TARGET. Noise below FLOOR is never boosted.", toggleCol - 10 * s);
+        ch |= Toggle("Leveler", &c.upEnabled, "Speech between FLOOR and TARGET is lifted towards TARGET. Sounds below FLOOR (room noise, breaths, distant sounds) are turned down by BELOW RATIO, at most BELOW CUT.", toggleCol - 10 * s);
         ImGui::PushFont(fontSmall());
         dl->AddText(ImVec2(pc.Min.x + 6 * s, pc.GetCenter().y + 6 * s), lev ? col::boost : col::textFaint, lev ? "active" : "off");
         ImGui::PopFont();
-        KnobRow row(ImRect(ImVec2(pc.Min.x + toggleCol, pc.Min.y), pc.Max), 4, cell / s);
+        KnobRow row(ImRect(ImVec2(pc.Min.x + toggleCol, pc.Min.y), pc.Max), 6, cell / s);
         ImGui::BeginDisabled(!lev);
         row.place();
         ch |= Knob("upthr", "TARGET", &c.upThresholdDb, -60, -6, -30, Unit::Db, Scale::Linear, row.style("Speech quieter than this is lifted towards it. Top edge of the leveling window."));
@@ -1266,7 +1287,13 @@ void compView(App& a) {
         ch |= Knob("maxboost", "MAX BOOST", &c.maxBoostDb, 0, 24, 12, Unit::Db, Scale::Linear, row.style("Upper limit for the lift, however quiet you get."));
         row.place();
         ch |= Knob("floor", "FLOOR", &c.floorDb, -80, -20, -50, Unit::Db, Scale::Linear,
-                   row.style("Anything below this is treated as background noise and never boosted. Set it a little above your noise."));
+                   row.style("Anything below this is treated as background noise: never boosted, and turned down. Set it a little above your noise."));
+        row.place();
+        ch |= Knob("belowratio", "BELOW RATIO", &c.belowRatio, 1, 6, 2, Unit::Ratio, Scale::Log,
+                   row.style("How hard sounds below FLOOR are pushed down. 2:1 = every dB under the floor becomes 2 dB under. 1:1 = off."));
+        row.place();
+        ch |= Knob("belowrange", "BELOW CUT", &c.belowRangeDb, 0, 40, 12, Unit::Db, Scale::Linear,
+                   row.style("The most quiet sounds are turned down. 6-12 dB keeps the room natural; 20+ is close to a gate (but fades instead of chopping)."));
         ImGui::EndDisabled();
         setAccent(ac);
     }
