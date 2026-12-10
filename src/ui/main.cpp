@@ -19,6 +19,7 @@
 //   --autostart            started by Windows at sign-in ("Start with Windows"): may start hidden in the tray
 #include "ui/App.h"
 #include "ui/Logo.h"
+#include "ui/Textures.h"
 #include "ui/Theme.h"
 
 #include <windows.h>
@@ -31,6 +32,7 @@
 #include <imgui_impl_win32.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -572,4 +574,54 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
     if (mutex) CloseHandle(mutex);
     CoUninitialize();
     return 0;
+}
+
+// ---- embedded images (Textures.h)
+ImTextureID gib::ui::resourceImage(int id, ImVec2* size) {
+    struct Tex {
+        ComPtr<ID3D11ShaderResourceView> srv;
+        ImVec2 size;
+    };
+    static std::map<int, Tex> cache;
+    auto it = cache.find(id);
+    if (it == cache.end()) {
+        Tex t;
+        HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+        HGLOBAL h = r ? LoadResource(nullptr, r) : nullptr;
+        const void* data = h ? LockResource(h) : nullptr;
+        const DWORD bytes = r ? SizeofResource(nullptr, r) : 0;
+        ComPtr<IWICImagingFactory> wic;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        UINT w = 0, hgt = 0;
+        if (data && g_dev &&
+            SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+            SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromMemory((BYTE*)data, bytes)) &&
+            SUCCEEDED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
+            SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+            SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                       WICBitmapPaletteTypeCustom)) &&
+            SUCCEEDED(conv->GetSize(&w, &hgt))) {
+            std::vector<BYTE> px((size_t)w * hgt * 4);
+            if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) {
+                D3D11_TEXTURE2D_DESC d{};
+                d.Width = w;
+                d.Height = hgt;
+                d.MipLevels = d.ArraySize = 1;
+                d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                d.SampleDesc.Count = 1;
+                d.Usage = D3D11_USAGE_IMMUTABLE;
+                d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                const D3D11_SUBRESOURCE_DATA init{px.data(), w * 4, 0};
+                ComPtr<ID3D11Texture2D> tex;
+                if (SUCCEEDED(g_dev->CreateTexture2D(&d, &init, &tex)) && SUCCEEDED(g_dev->CreateShaderResourceView(tex.Get(), nullptr, &t.srv)))
+                    t.size = ImVec2((float)w, (float)hgt);
+            }
+        }
+        it = cache.emplace(id, std::move(t)).first;
+    }
+    if (size) *size = it->second.size;
+    return (ImTextureID)it->second.srv.Get();
 }

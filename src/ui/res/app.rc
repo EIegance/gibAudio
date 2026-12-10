@@ -5,6 +5,16 @@
 
 1 ICON "gibaudio.ico"
 
+// Style previews for the setup wizard (scripts/make_look_previews.py); id = 300 + style
+300 RCDATA "looks\\look-0.png"
+301 RCDATA "looks\\look-1.png"
+302 RCDATA "looks\\look-2.png"
+303 RCDATA "looks\\look-3.png"
+304 RCDATA "looks\\look-4.png"
+305 RCDATA "looks\\look-5.png"
+306 RCDATA "looks\\look-6.png"
+307 RCDATA "looks\\look-7.png"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION GIB_VERSION_MAJOR, GIB_VERSION_MINOR, GIB_VERSION_PATCH, 0
  PRODUCTVERSION GIB_VERSION_MAJOR, GIB_VERSION_MINOR, GIB_VERSION_PATCH, 0

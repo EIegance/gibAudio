@@ -4,6 +4,7 @@
 // two-second room measurement. Shown until finished or skipped; Settings can rerun it.
 #include "dsp/EqImport.h"
 #include "ui/App.h"
+#include "ui/Textures.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
 
@@ -339,29 +340,77 @@ void App::onboardingModal() {
         break;
     }
     case kObLook: {
-        title("Pick a look", "Click one to try it on. You can change it any time in Settings, which has a few more.");
-        const float cw = std::floor((innerW - 14.0f * s) / 2.0f), ch = 92.0f * s;
+        title("Pick a look", "Click one to use it. You can change it any time in Settings, which has a few more.");
+        // a row of thumbnails, then a big preview of the hovered (or chosen) one
+        constexpr int n = (int)(sizeof(kObThemes) / sizeof(kObThemes[0]));
+        const float gapX = 10.0f * s, tw = std::floor((innerW - gapX * (n - 1)) / n);
+        ImVec2 isz;
+        resourceImage(kResLookPreview + kObThemes[0].style, &isz);
+        const float aspect = isz.x > 0 ? isz.y / isz.x : 0.59f;
+        const float thumbH = std::floor((tw - 12.0f * s) * aspect), cardH = thumbH + 44.0f * s;
         const ImVec2 o = ImGui::GetCursorScreenPos();
-        for (int col = 0; col < 2; ++col) {
-            ImGui::SetCursorScreenPos(ImVec2(o.x + col * (cw + 14.0f * s), o.y));
-            ImGui::PushFont(fontTiny());
-            ImGui::TextColored(toVec4(col::textFaint), col ? "LIGHT" : "DARK");
-            ImGui::PopFont();
-            int k = 0;
-            for (const ObTheme& t : kObThemes) {
-                if (t.light != (col == 1)) continue;
-                ImGui::SetCursorScreenPos(ImVec2(o.x + col * (cw + 14.0f * s), o.y + 20.0f * s + k++ * (ch + 10.0f * s)));
-                ImGui::PushID(t.style);
-                if (card("##look", uiStyle() == t.style, cw, ch, uiStyleName(t.style), uiStyleDescription(t.style),
-                         t.style == kDefaultUiStyle ? "DEFAULT" : nullptr) &&
-                    uiStyle() != t.style) {
-                    setUiStyle(t.style);
-                    markDirty();
-                }
-                ImGui::PopID();
+        int hovered = -1;
+        for (int k = 0; k < n; ++k) {
+            const ObTheme& t = kObThemes[k];
+            const ImVec2 a(o.x + k * (tw + gapX), o.y + 16.0f * s), b(a.x + tw, a.y + cardH);
+            if (k == 0 || kObThemes[k - 1].light != t.light) {
+                ImGui::PushFont(fontTiny());
+                dl->AddText(ImVec2(a.x, o.y), col::textFaint, t.light ? "LIGHT" : "DARK");
+                ImGui::PopFont();
             }
+            ImGui::SetCursorScreenPos(a);
+            ImGui::PushID(k);
+            if (ImGui::InvisibleButton("##look", ImVec2(tw, cardH)) && uiStyle() != t.style) {
+                setUiStyle(t.style);
+                markDirty();
+            }
+            ImGui::PopID();
+            const bool sel = uiStyle() == t.style, hov = ImGui::IsItemHovered();
+            if (hov) hovered = k;
+            dl->AddRectFilled(a, b, sel ? withAlpha(ac, 36) : hov ? col::panel3 : col::panel2, uiRound(7.0f * s));
+            dl->AddRect(a, b, sel ? ac : hov ? col::textFaint : col::border, uiRound(7.0f * s), 0, sel ? 2.0f * s : 1.0f);
+            const ImVec2 ia(a.x + 6.0f * s, a.y + 6.0f * s), ib(b.x - 6.0f * s, a.y + 6.0f * s + thumbH);
+            if (ImTextureID tex = resourceImage(kResLookPreview + t.style)) dl->AddImageRounded(tex, ia, ib, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, uiRound(4.0f * s));
+            ImGui::PushFont(fontBold());
+            dl->AddText(ImVec2(a.x + 10.0f * s, ib.y + 10.0f * s), sel ? ac : col::text, uiStyleName(t.style));
+            const float nw = ImGui::CalcTextSize(uiStyleName(t.style)).x;
+            ImGui::PopFont();
+            if (t.style == kDefaultUiStyle) {
+                ImGui::PushFont(fontTiny());
+                dl->AddText(ImVec2(a.x + 18.0f * s + nw, ib.y + 13.0f * s), ac, "DEFAULT");
+                ImGui::PopFont();
+            }
+            if (sel) DrawIcon(dl, Icon::Check, ImVec2(b.x - 16.0f * s, ib.y + 18.0f * s), 13.0f * s, ac);
         }
-        ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + 20.0f * s + 2 * (ch + 10.0f * s)));
+        // big preview
+        int show = hovered;
+        if (show < 0)
+            for (int k = 0; k < n; ++k)
+                if (kObThemes[k].style == uiStyle()) show = k;
+        if (show < 0) show = 0;
+        const int st = kObThemes[show].style;
+        const float py = o.y + 16.0f * s + cardH + 16.0f * s;
+        const float ph = std::max(60.0f * s, ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - py - 4.0f * s);
+        const float pw = std::min(innerW * 0.62f, ph / aspect);
+        const ImVec2 prevA(o.x, py), prevB(o.x + pw, py + pw * aspect);
+        if (ImTextureID tex = resourceImage(kResLookPreview + st)) {
+            dl->AddRectFilled(ImVec2(prevA.x + 3 * s, prevA.y + 4 * s), ImVec2(prevB.x + 3 * s, prevB.y + 4 * s), shade(60), uiRound(6.0f * s));
+            dl->AddImageRounded(tex, prevA, prevB, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, uiRound(6.0f * s));
+            dl->AddRect(prevA, prevB, col::border, uiRound(6.0f * s));
+        }
+        ImGui::SetCursorScreenPos(ImVec2(prevB.x + 20.0f * s, py));
+        ImGui::BeginGroup();
+        ImGui::PushFont(fontTitle());
+        ImGui::TextUnformatted(uiStyleName(st));
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (o.x + innerW - ImGui::GetCursorScreenPos().x));   // local coordinates
+        ImGui::TextColored(toVec4(col::textDim), "%s", uiStyleDescription(st));
+        ImGui::Dummy(ImVec2(0, 6.0f * s));
+        ImGui::TextColored(toVec4(col::textFaint), "%s", kObThemes[show].light ? "Light style" : "Dark style");
+        if (hovered >= 0 && st != uiStyle()) ImGui::TextColored(toVec4(ac), "Click to use it.");
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        ImGui::SetCursorScreenPos(ImVec2(o.x, prevB.y));
         ImGui::Dummy(ImVec2(innerW, 1.0f));
         back = kObGoal;
         next = kObMic;

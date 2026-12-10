@@ -5,6 +5,7 @@
 #include "dsp/Playback.h"
 #include "dsp/DspCommon.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -588,6 +589,84 @@ static void testPresetFile() {
     CHECK(serializePlayback(p) == serializePlayback(r.params), "preset differs from the import");
 }
 
+// ---- latency: the playback EQ must add nothing. In place, sample by sample, no lookahead.
+static PlaybackParams worstCase() {   // 24 active bands on every channel, preamp, trims, guard
+    PlaybackParams p;
+    p.numBands = kPbBands;
+    for (int i = 0; i < kPbBands; ++i) {
+        PbBand& b = p.bands[i];
+        b.on = 1;
+        b.type = (int32_t)(i % 3 == 0 ? PbType::LowShelf : i % 3 == 1 ? PbType::Peak : PbType::HighShelf);
+        b.freqHz = 30.0f * std::pow(2.0f, (float)i * 0.4f);
+        b.gainDb = (i % 2 ? 4.0f : -3.0f);
+        b.q = 1.2f;
+        b.channelMask = 0;
+    }
+    p.preampDb = -6.0f;
+    p.channelGainDb[1] = 1.0f;
+    p.clipGuard = 1;
+    return p;
+}
+
+static void testLatency() {
+    std::printf("latency: playback EQ adds no delay\n");
+    EqImportResult ia;
+    std::string err;
+    CHECK(importPeace(readText(fixture("ia500.peace")), ia, &err), "peace: %s", err.c_str());
+    const struct { const char* name; PlaybackParams p; } cases[] = {{"IA500 preset", ia.params}, {"24 bands + guard", worstCase()}};
+    for (const auto& c : cases) {
+        for (const int C : {2, 8}) {
+            PlaybackChain ch;
+            ch.prepare(48000, C);
+            ch.setParams(c.p);
+            ch.reset();
+            // 1. impulse in sample 0 -> output already in sample 0 (nothing buffered)
+            std::vector<float> x((size_t)4800 * C, 0.0f);
+            for (int k = 0; k < C; ++k) x[(size_t)k] = 0.25f;
+            runChain(ch, x, 480);
+            double e = 0.0, et = 0.0;
+            for (int i = 0; i < 4800; ++i) e += (double)x[(size_t)i * C] * x[(size_t)i * C], et += (double)i * x[(size_t)i * C] * x[(size_t)i * C];
+            CHECK(std::fabs(x[0]) > 0.01f, "%s, %d ch: impulse must come out in the same sample (got %g)", c.name, C, x[0]);
+            std::printf("  %-18s %d ch: first output sample %.3f, energy centroid %.2f samples (filter phase, not buffering)\n", c.name, C,
+                        x[0], et / std::max(e, 1e-30));
+
+            // 2. block size changes nothing: 1-frame blocks == 480-frame blocks, bit for bit
+            std::mt19937 rng(7);
+            std::uniform_real_distribution<float> u(-0.9f, 0.9f);
+            std::vector<float> a((size_t)48000 * C);
+            for (auto& v : a) v = u(rng);
+            std::vector<float> b = a, d = a;
+            ch.reset();
+            runChain(ch, a, 480);
+            ch.reset();
+            runChain(ch, b, 1);
+            ch.reset();
+            runChain(ch, d, 137);
+            CHECK(a == b && a == d, "%s, %d ch: output depends on the block size (internal buffering?)", c.name, C);
+        }
+    }
+    // 3. CPU: one engine period (10 ms) at 48 kHz, worst case
+    for (const int C : {2, 8}) {
+        PlaybackChain ch;
+        ch.prepare(48000, C);
+        ch.setParams(worstCase());
+        std::vector<float> buf((size_t)480 * C);
+        std::mt19937 rng(3);
+        std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+        for (auto& v : buf) v = u(rng);
+        const int blocks = 3000;   // 30 s of audio
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < blocks; ++i) {
+            ch.process(buf.data(), 480);
+            for (auto& v : buf) v *= 0.999f;   // keep the data moving
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double usPerBlock = s * 1e6 / blocks, pct = 100.0 * s / (blocks * 0.010);
+        std::printf("  worst case, %d ch: %.1f us per 10 ms period (%.2f%% of one core)\n", C, usPerBlock, pct);
+        CHECK(pct < 5.0, "%d ch: %.2f%% of a core is too much for the audio engine thread", C, pct);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--import") {   // helper: print the pb.* keys of an imported file
         EqImportResult r;
@@ -609,6 +688,7 @@ int main(int argc, char** argv) {
     testSineThroughPeak();
     testVsMeasuredEapo();
     testPresetFile();
+    testLatency();
     std::printf(g_fail ? "\n%d FAILURE(S)\n" : "\nall tests passed\n", g_fail);
     return g_fail;
 }
