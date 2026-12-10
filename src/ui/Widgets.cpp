@@ -135,6 +135,7 @@ void formatValue(char* buf, size_t size, float v, Unit unit) {
     case Unit::Ratio: std::snprintf(buf, size, "%.1f:1", v); break;
     case Unit::Q: std::snprintf(buf, size, "%.2f", v); break;
     case Unit::Bipolar: std::snprintf(buf, size, "%+.2f", std::fabs(v) < 0.005f ? 0.0f : v); break;
+    case Unit::Degrees: std::snprintf(buf, size, "%.0f deg", v); break;
     }
 }
 

@@ -192,6 +192,17 @@ std::string serializePlayback(const PlaybackParams& p, int sections) {
         kv("pbm.gain", num(p.mode.gainDb));
         kv("pbm.bands", std::to_string(p.mode.numBands));
         for (int i = 0; i < p.mode.numBands && i < kPbModeBands; ++i) kv("pbm.band" + std::to_string(i + 1), formatBand(p.mode.bands[i]));
+        const EnhanceParams& e = p.mode.enhance;
+        kv("pbm.enh.on", std::to_string(e.enabled));
+        kv("pbm.enh.speakers", num(e.spkAmount));
+        kv("pbm.enh.angle", num(e.spkAngleDeg));
+        kv("pbm.enh.room", num(e.spkRoom));
+        kv("pbm.enh.detail", num(e.detailAmount));
+        kv("pbm.enh.focus", num(e.detailFocusHz));
+        kv("pbm.enh.thump", num(e.detailThump));
+        kv("pbm.enh.blast", num(e.blastTaming));
+        kv("pbm.enh.level", num(e.levelAmount));
+        kv("pbm.enh.width", num(e.width));
     }
     if (!(sections & kPbBase)) return s;
     kv("pb.on", std::to_string(p.enabled));
@@ -272,6 +283,12 @@ bool deserializePlayback(const std::string& text, PlaybackParams& p, std::string
     };
     if (!bandList("pb.", p.bands, p.numBands, kPbBands)) return false;
     if (!getI("pbm.on", p.mode.enabled) || !getF("pbm.gain", p.mode.gainDb, -30, 30)) return fail("bad pbm.* value");
+    EnhanceParams& e = p.mode.enhance;
+    if (!getI("pbm.enh.on", e.enabled) || !getF("pbm.enh.speakers", e.spkAmount, 0, 1) || !getF("pbm.enh.angle", e.spkAngleDeg, 10, 80) ||
+        !getF("pbm.enh.room", e.spkRoom, 0, 1) || !getF("pbm.enh.detail", e.detailAmount, 0, 1) || !getF("pbm.enh.focus", e.detailFocusHz, 1000, 8000) ||
+        !getF("pbm.enh.thump", e.detailThump, 0, 1) || !getF("pbm.enh.blast", e.blastTaming, 0, 1) || !getF("pbm.enh.level", e.levelAmount, 0, 1) ||
+        !getF("pbm.enh.width", e.width, 0, 2))
+        return fail("bad pbm.enh.* value");
     return bandList("pbm.", p.mode.bands, p.mode.numBands, kPbModeBands);
 }
 
@@ -280,6 +297,7 @@ bool deserializePlayback(const std::string& text, PlaybackParams& p, std::string
 void PlaybackChain::prepare(double fs, int channels) {
     fs_ = fs;
     ch_ = std::clamp(channels, 1, kPbMaxCh);
+    enh_.prepare(fs, ch_);
     setParams(p_);
     reset();
 }
@@ -288,6 +306,7 @@ void PlaybackChain::reset() {
     for (auto& row : bq_)
         for (auto& b : row) b.reset();
     guardGain_ = 1.0f;
+    enh_.reset();
 }
 
 void PlaybackChain::setParams(const PlaybackParams& p) {
@@ -307,6 +326,7 @@ void PlaybackChain::setParams(const PlaybackParams& p) {
     };
     add(p.bands, p.numBands, kPbBands);
     if (p.mode.enabled) add(p.mode.bands, p.mode.numBands, kPbModeBands);
+    enh_.setParams(p.mode.enabled ? p.mode.enhance : EnhanceParams{});
     const float modeGain = p.mode.enabled ? p.mode.gainDb : 0.0f;
     for (int c = 0; c < kPbMaxCh; ++c) gain_[c] = dbToLin(p.preampDb + modeGain + p.channelGainDb[c]);
     ceiling_ = dbToLin(std::min(0.0f, p.ceilingDb));
@@ -371,6 +391,9 @@ void PlaybackChain::process(float* x, int frames) {
             for (int i = 0; i < frames; ++i) x[i * C + c] = (float)b.process(x[i * C + c]);
         }
     }
+
+    // ---- the mode's enhancements (no-op while off)
+    enh_.process(x, frames);
 
     // ---- clip guard: linked peak limiter, instant attack, only above the ceiling
     if (p_.clipGuard) {

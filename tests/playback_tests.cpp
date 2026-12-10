@@ -690,7 +690,15 @@ static void testLatency() {
     EqImportResult ia;
     std::string err;
     CHECK(importPeace(readText(fixture("ia500.peace")), ia, &err), "peace: %s", err.c_str());
-    const struct { const char* name; PlaybackParams p; } cases[] = {{"IA500 preset", ia.params}, {"24 bands + guard", worstCase()}};
+    PlaybackParams iaFootsteps = ia.params;   // the base + a mode with every enhancer stage on
+    CHECK(deserializePlayback(readText(std::string(GIB_SOURCE_DIR) + "/presets/playback-modes/Gaming - Footsteps.ini"), iaFootsteps, &err) &&
+              iaFootsteps.mode.enabled && iaFootsteps.mode.enhance.enabled,
+          "Footsteps mode: %s", err.c_str());
+    PlaybackParams worstMode = worstCase();
+    worstMode.mode = iaFootsteps.mode;
+    worstMode.mode.enhance.spkRoom = 1.0f;
+    const struct { const char* name; PlaybackParams p; } cases[] = {
+        {"IA500 preset", ia.params}, {"IA500 + Footsteps", iaFootsteps}, {"24 bands + guard", worstCase()}, {"worst + mode + room", worstMode}};
     for (const auto& c : cases) {
         for (const int C : {2, 8}) {
             PlaybackChain ch;
@@ -726,7 +734,10 @@ static void testLatency() {
     for (const int C : {2, 8}) {
         PlaybackChain ch;
         ch.prepare(48000, C);
-        ch.setParams(worstCase());
+        PlaybackParams w = worstCase();
+        w.mode = worstMode.mode;   // every enhancer stage too
+        ch.setParams(w);
+        ch.reset();
         std::vector<float> buf((size_t)480 * C);
         std::mt19937 rng(3);
         std::uniform_real_distribution<float> u(-0.5f, 0.5f);
@@ -740,7 +751,9 @@ static void testLatency() {
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         const double usPerBlock = s * 1e6 / blocks, pct = 100.0 * s / (blocks * 0.010);
         std::printf("  worst case, %d ch: %.1f us per 10 ms period (%.2f%% of one core)\n", C, usPerBlock, pct);
-        CHECK(pct < 5.0, "%d ch: %.2f%% of a core is too much for the audio engine thread", C, pct);
+        // 36 bands on every channel + every enhancer stage: the extreme. Stereo is the real case.
+        const double limit = C <= 2 ? 3.0 : 8.0;
+        CHECK(pct < limit, "%d ch: %.2f%% of a core is too much for the audio engine thread (limit %.0f%%)", C, pct, limit);
     }
 }
 

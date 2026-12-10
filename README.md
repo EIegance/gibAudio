@@ -18,6 +18,13 @@ while you game.
   "Set from noise floor" sets the threshold for you.
 - **8-band EQ**: bell, shelves, low/high cut (12–48 dB/oct), notch, drawn over a
   live pre/post spectrum with draggable nodes.
+- **Playback EQ for your headphones or speakers** (a Peace / Equalizer APO replacement
+  that imports their configs). A **base** EQ corrects your earbuds; a **mode** on top
+  (Gaming - Footsteps, Gaming - Immersive, Music, Movie, Night, Voice - Podcast, Bass
+  Boost, or your own) adds its own bands plus **enhancements**: virtual speakers (a head
+  model, so sound comes from in front of you), footstep/detail lift, blast taming, a
+  loudness leveler and stereo width. Everything on the playback side adds **zero latency**:
+  in-place filters, no buffering, no lookahead (the tests check it sample by sample).
 - **Compressor + Leveler**: soft knee, auto makeup, parallel mix. The Leveler lifts
   quiet speech toward a target (e.g. -30 dB), never boosts anything below a floor, and
   pushes sounds under the floor (room noise, breaths, distant sounds) further down with

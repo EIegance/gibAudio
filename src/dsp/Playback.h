@@ -9,6 +9,7 @@
 // that only acts when the signal would otherwise clip.
 #pragma once
 #include "dsp/Biquad.h"
+#include "dsp/Enhance.h"
 #include <cstdint>
 #include <string>
 
@@ -41,6 +42,7 @@ struct PbMode {
     float gainDb = 0.0f;                  // added to the preamp while the mode is on
     int32_t numBands = 0;
     PbBand bands[kPbModeBands];
+    EnhanceParams enhance;                // virtual speakers, footsteps, leveler, width (pbm.enh.*)
 };
 
 struct PlaybackParams {
@@ -104,6 +106,7 @@ private:
     float ceiling_ = 1.0f;
     float guardGain_ = 1.0f, guardRel_ = 0.0f;
     float peakIn_[kPbMaxCh] = {}, peakOut_[kPbMaxCh] = {};
+    Enhancer enh_;                        // the mode's enhancements, after the EQ, before the guard
     float guardMinDb_ = 0.0f;
 };
 

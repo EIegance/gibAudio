@@ -21,6 +21,7 @@ enum class Unit {
     Ratio,      // "3.0:1"
     Q,          // "0.71"
     Bipolar,    // "+0.25" (unitless -1..1)
+    Degrees,    // "30 deg"
 };
 void formatValue(char* buf, size_t size, float v, Unit unit);
 // Parses user text; returns false if there's no number in it. Result is not clamped.

@@ -44,6 +44,7 @@ add_library(gibdsp STATIC
   src/dsp/Saturator.cpp
   src/dsp/VoiceChain.cpp
   src/dsp/Playback.cpp
+  src/dsp/Enhance.cpp
   src/dsp/EqImport.cpp
   src/engine/ParamsIO.cpp
   src/engine/SharedSection.cpp
@@ -108,3 +109,6 @@ target_compile_definitions(preset_loudness PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURC
 add_executable(playback_tests tests/playback_tests.cpp)
 target_link_libraries(playback_tests PRIVATE gibdsp)
 target_compile_definitions(playback_tests PRIVATE GIB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# Playback enhancements (virtual speakers, footsteps, leveler, width): zero latency, CPU.
+add_executable(enhance_tests tests/enhance_tests.cpp)
+target_link_libraries(enhance_tests PRIVATE gibdsp)

@@ -875,7 +875,49 @@ void playbackPage(App& a, const ImRect& area) {
         }
         ImGui::PopID();
     }
-    {
+    if (modeLayer) {   // the mode's gain and enhancements
+        ImGui::PushID("enh");
+        EnhanceParams& e = pb.mode.enhance;
+        const ImRect r = Panel(dl, ImRect(ImVec2(main.Min.x + bandW + gap, cy0), main.Max), "ENHANCE  ·  ZERO LATENCY");
+        KnobStyle k;
+        k.diameter = 34.0f;
+        const int n = 10;
+        k.width = std::min(64.0f, (r.GetWidth() / s - 4.0f * (n - 1)) / n);
+        const ImVec2 kz = KnobSize(k);
+        float kx = r.Min.x;
+        bool ch = false;
+        auto knobAt = [&](auto&& fn) {
+            ImGui::SetCursorScreenPos(ImVec2(kx, r.Min.y + std::max(0.0f, (r.GetHeight() - kz.y) * 0.5f)));
+            ch |= fn();
+            kx += kz.x + 4.0f * s;
+        };
+        k.tip = "Gain of the mode layer, added to the preamp while the mode is on (lower it when the mode boosts).";
+        knobAt([&] { return Knob("##mgain", "GAIN", &pb.mode.gainDb, -18.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
+        const EnhanceParams old = e;
+        k.tip = "Virtual speakers: sound comes from in front of you instead of inside your head (a head model, no added latency).";
+        knobAt([&] { return Knob("##spk", "SPEAKERS", &e.spkAmount, 0.0f, 1.0f, 0.0f, Unit::Percent, Scale::Linear, k); });
+        k.tip = "Where the virtual speakers stand: narrow (20 deg) to wide (60 deg).";
+        knobAt([&] { return Knob("##ang", "ANGLE", &e.spkAngleDeg, 20.0f, 60.0f, 30.0f, Unit::Degrees, Scale::Linear, k); });
+        k.tip = "Room reflections around the virtual speakers: more space and depth.";
+        knobAt([&] { return Knob("##room", "ROOM", &e.spkRoom, 0.0f, 1.0f, 0.0f, Unit::Percent, Scale::Linear, k); });
+        k.tip = "Footsteps and detail: lifts quiet cues in the focus range, more the quieter they are (up to +9 dB).";
+        knobAt([&] { return Knob("##det", "DETAIL", &e.detailAmount, 0.0f, 1.0f, 0.0f, Unit::Percent, Scale::Linear, k); });
+        k.tip = "Center of the detail lift: 1.5 kHz (body of steps) to 5 kHz (crisp cues).";
+        knobAt([&] { return Knob("##foc", "FOCUS", &e.detailFocusHz, 1500.0f, 5000.0f, 3000.0f, Unit::Hz, Scale::Log, k); });
+        k.tip = "The low thump of footsteps (around 150 Hz), lifted when quiet.";
+        knobAt([&] { return Knob("##thump", "THUMP", &e.detailThump, 0.0f, 1.0f, 0.0f, Unit::Percent, Scale::Linear, k); });
+        k.tip = "Blast taming: explosions and gunfire are turned down instantly so they don't drown out the next cue.";
+        knobAt([&] { return Knob("##blast", "BLAST", &e.blastTaming, 0.0f, 1.0f, 0.0f, Unit::Percent, Scale::Linear, k); });
+        k.tip = "Leveler (like Windows' Loudness Equalization): quiet parts up, loud parts down. Great at night.";
+        knobAt([&] { return Knob("##lev", "LEVELER", &e.levelAmount, 0.0f, 1.0f, 0.0f, Unit::Percent, Scale::Linear, k); });
+        k.tip = "Stereo width: 0% mono, 100% unchanged, 200% extra wide.";
+        knobAt([&] { return Knob("##width", "WIDTH", &e.width, 0.0f, 2.0f, 1.0f, Unit::Percent, Scale::Linear, k); });
+        if (ch && std::memcmp(&old, &e, sizeof(e)) != 0) {
+            e.enabled = 1;          // touching a knob turns the enhancements on
+            pb.mode.enabled = 1;    // ... and the mode
+        }
+        ImGui::PopID();
+    } else {
         ImGui::PushID("out");
         const ImRect r = Panel(dl, ImRect(ImVec2(main.Min.x + bandW + gap, cy0), main.Max), "OUTPUT");
         float kx = r.Min.x;
@@ -886,12 +928,7 @@ void playbackPage(App& a, const ImRect& area) {
         };
         KnobStyle k;
         k.tip = "Gain before the EQ. Lower it when bands boost, so loud parts don't clip.";
-        if (modeLayer) {
-            k.tip = "Gain of the mode layer, added to the preamp while the mode is on (lower it when the mode boosts).";
-            knobAt([&] { Knob("##mgain", "MODE GAIN", &pb.mode.gainDb, -18.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
-        } else {
-            knobAt([&] { Knob("##pre", "PREAMP", &pb.preampDb, -30.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
-        }
+        knobAt([&] { Knob("##pre", "PREAMP", &pb.preampDb, -30.0f, 12.0f, 0.0f, Unit::DbSigned, Scale::Linear, k); });
         k.tip = "Left/right balance.";
         knobAt([&] { Knob("##bal", "BALANCE", &pb.balance, -1.0f, 1.0f, 0.0f, Unit::Bipolar, Scale::Linear, k); });
         k.tip = "Extra gain on the left channel only (matches a quieter earbud).";
