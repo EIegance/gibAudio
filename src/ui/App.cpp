@@ -2,6 +2,7 @@
 #include "ui/Textures.h"
 #include "engine/FixCase.h"
 #include "ui/App.h"
+#include "ui/Layouts.h"
 #include "engine/ParamsIO.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
@@ -191,6 +192,23 @@ void vSeparator(ImDrawList* dl, float x, float y0, float y1) {
 
 } // namespace
 
+// The one place that knows which modules have a power switch (nullptr = always on).
+int32_t* modulePower(VoiceParams& p, int module) {
+    switch (module) {
+    case kModDenoise: return &p.denoise.enabled;
+    case kModGate: return &p.gate.enabled;
+    case kModAi: return &p.ai.enabled;
+    case kModEq: return &p.eq.enabled;
+    case kModComp: return &p.comp.enabled;
+    case kModColor: return &p.sat.enabled;
+    default: return nullptr;
+    }
+}
+const char* moduleName(int m) { return m >= 0 && m < kNumModules ? kModules[m].name : ""; }
+const char* moduleTitle(int m) { return m >= 0 && m < kNumModules ? kModules[m].title : ""; }
+const char* moduleSummary(int m) { return m >= 0 && m < kNumModules ? kModules[m].summary : ""; }
+const char* moduleHelp(int m) { return m >= 0 && m < kNumModules ? kModules[m].help : ""; }
+
 // ====================================================================================
 // AUDIO ENGINE
 // Everything that touches WasapiEngine / device enumeration is in this section. The
@@ -362,7 +380,7 @@ void App::pullTelemetry(float dt) {
     }
 
     // Spectra: only the views that show them pay for the FFTs.
-    if (module == kModEq || module == kModColor || module == kModDenoise) {
+    if (module == kModEq || module == kModColor || module == kModDenoise || Layouts::wantSpectra(*this)) {
         const float fs = sampleRate();
         s.preScope.latest(scopeBuf_.data(), Spectrum::N);
         preSpec.update(scopeBuf_.data(), fs, dt);
@@ -615,6 +633,7 @@ void App::init(const Options& o) {
     }
     pbSaved_ = pb;
     if (o.style >= 0) setUiStyle(o.style);
+    if (o.layout >= 0) layout_ = Layouts::valid(o.layout);
     if (!o.overrides.empty()) deserializeParams(o.overrides, p);
     if (o.demo) useDemo_ = true, apoMode_ = false;
     if (o.apo && !apoEps_.empty()) {
@@ -683,6 +702,8 @@ void App::load() {
     if (auto it = kv.find("ui.module"); it != kv.end()) module = std::clamp(std::atoi(it->second.c_str()), 0, kNumModules - 1);
     if (auto it = kv.find("ui.presets.bytag"); it != kv.end()) groupByTag_ = it->second == "1";
     if (auto it = kv.find("ui.page"); it != kv.end()) page = std::clamp(std::atoi(it->second.c_str()), 0, 1);
+    if (auto it = kv.find("ui.layout"); it != kv.end()) layout_ = Layouts::valid(std::atoi(it->second.c_str()));
+    Layouts::load(*this, kv);
     deserializePlayback(text, pb);
     if (auto it = kv.find("pb.preset"); it != kv.end()) pbPresetName_ = it->second;
     if (auto it = kv.find("pb.preset.user"); it != kv.end()) pbPresetUser_ = it->second == "1";
@@ -718,6 +739,7 @@ void App::save() {
     f << "ui.style.v = 2\n";
     f << "ui.module = " << module << "\n";
     f << "ui.presets.bytag = " << (groupByTag_ ? 1 : 0) << "\n";
+    f << "ui.layout = " << layout_ << "\n" << Layouts::save(*this);
     for (int c = 0; c < kNumPresetCats; ++c) {
         f << "ui.preset." << presetCatName(c) << " = " << sel_.name[c] << "\n";
         f << "ui.preset." << presetCatName(c) << ".user = " << (int)sel_.user[c] << "\n";
@@ -983,6 +1005,7 @@ void App::frame(float dt) {
     ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
+    if (!Layouts::frame(*this, dt)) {   // false: no layout with its own shell is active (Layouts.cpp)
     const float s = S();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float gap = 8.0f * s;
@@ -997,7 +1020,9 @@ void App::frame(float dt) {
     // ---- middle: IN meter | chain + module | OUT meter
     const float midY = origin.y + topH + gap;
     const float midH = full.y - topH - statusH - 2 * gap;
-    if (page == 1) {
+    if (Layouts::middle(*this, ImRect(ImVec2(origin.x, midY), ImVec2(origin.x + full.x, midY + midH)), dt)) {
+        // an experimental layout drew the middle (Settings > LAYOUT)
+    } else if (page == 1) {
         playbackPage(*this, ImRect(ImVec2(origin.x, midY), ImVec2(origin.x + full.x, midY + midH)));
     } else {
     auto meterPanel = [&](float x, const char* label, float db, float hold, float marker, ImU32 markerCol) {
@@ -1018,11 +1043,25 @@ void App::frame(float dt) {
     ImGui::BeginChild("##chain", ImVec2(cw, chainH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     chainStrip(chainH);
     ImGui::EndChild();
+    modulePanel(ImRect(ImVec2(cx, midY + chainH + gap), ImVec2(cx + cw, midY + midH)));
+    }   // page
+    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + full.y - statusH));
+    statusBar(statusH);
+    }   // classic shell
+    setAccent(col::accent);
+    modals();
+    ImGui::End();
 
+    undoFrameEnd(ImGui::IsAnyMouseDown(), io.MouseWheel != 0.0f);
+}
+
+// The selected module in a frame: accent-colored top edge, header strip, then its view.
+void App::modulePanel(const ImRect& mr) {
+    const float s = S();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     // Module panel: accent-colored top edge, header strip, then the view.
     const ImU32 ac = moduleColor(module);
     setAccent(ac);
-    const ImRect mr(ImVec2(cx, midY + chainH + gap), ImVec2(cx + cw, midY + midH));
     const float headH = std::floor(46.0f * s);
     {
         ChromeState cst;
@@ -1054,15 +1093,7 @@ void App::frame(float dt) {
     }
     ImGui::PopID();
     ImGui::EndChild();
-
-    }   // page
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + full.y - statusH));
-    statusBar(statusH);
     setAccent(col::accent);
-    modals();
-    ImGui::End();
-
-    undoFrameEnd(ImGui::IsAnyMouseDown(), io.MouseWheel != 0.0f);
 }
 
 // ====================================================================================
@@ -1810,6 +1841,9 @@ void App::settingsModal() {
         if (sel) DrawIcon(dl, Icon::Check, ImVec2(b.x - 16.0f * s, a.y + 16.0f * s), 14.0f * s, col::accent);
         ImGui::PopID();
     }
+    // LAYOUT (PREVIEW): the layout concepts, in the free slot of the last row when there is one
+    if (n % 3) ImGui::SameLine(0, 8.0f * s);
+    changed |= Layouts::settingsUi(*this, n % 3 ? cardW : colW, cardH);
 
     // ---- window
     heading("WINDOW");
@@ -1894,7 +1928,8 @@ void App::chainStrip(float h) {
     const float arrowW = 16.0f * s;
     const float w = std::floor((ImGui::GetContentRegionAvail().x - arrowW * ((float)kNumModules - 1)) / (float)kNumModules);
     h -= 3.0f * s;   // room for the drop shadow
-    int32_t* power[kNumModules] = {nullptr, &p.denoise.enabled, &p.gate.enabled, &p.ai.enabled, &p.eq.enabled, &p.comp.enabled, &p.sat.enabled, nullptr};
+    int32_t* power[kNumModules];
+    for (int m = 0; m < kNumModules; ++m) power[m] = modulePower(p, m);
     const bool idle = shared_->tel.idle.load(std::memory_order_relaxed) != 0;
     const HistoryEntry last = histCount() ? histAt(histCount() - 1) : HistoryEntry{};
 
@@ -2014,7 +2049,8 @@ void App::moduleHeader(float h) {
     const float w = ImGui::GetContentRegionAvail().x;
     const ModuleInfo& info = kModules[module];
     const ImU32 ac = moduleColor(module);
-    int32_t* power[kNumModules] = {nullptr, &p.denoise.enabled, &p.gate.enabled, &p.ai.enabled, &p.eq.enabled, &p.comp.enabled, &p.sat.enabled, nullptr};
+    int32_t* power[kNumModules];
+    for (int m = 0; m < kNumModules; ++m) power[m] = modulePower(p, m);
     const float bs = std::floor(26.0f * s);
     const float cy = std::floor(p0.y + (h - bs) * 0.5f);
     float x = p0.x;

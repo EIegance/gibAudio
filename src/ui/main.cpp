@@ -16,6 +16,7 @@
 //   --size <W>x<H>         initial window size in unscaled pixels (default 1440x880)
 //   --selftest <log.txt>   run the undo/redo/reset/preset/value-parsing checks, write a log, exit (code 0 = all passed)
 //   --style <n>            UI style index (overrides the saved one)
+//   --layout <n>           experimental layout: 0 = classic, 1-8 = layout concept n (overrides the saved one)
 //   --autostart            started by Windows at sign-in ("Start with Windows"): may start hidden in the tray
 #include "ui/App.h"
 #include "ui/Textures.h"
@@ -314,6 +315,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int showCmd) {
         else if (a == L"--learn") opt.learnAtStart = true;
         else if (a == L"--autostart") autostart = true;
         else if (a == L"--style" && i + 1 < argc) opt.style = _wtoi(argv[++i]);   // UI style index (overrides settings)
+        else if (a == L"--layout" && i + 1 < argc) opt.layout = _wtoi(argv[++i]);
         else if (a == L"--size" && i + 1 < argc) {
             const std::wstring sz = argv[++i];
             const auto xpos = sz.find(L'x');
