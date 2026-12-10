@@ -67,9 +67,36 @@ on) and Color's oversampling (~0.65 ms at 2x). The UI
 caps itself at 60 fps (30 in the background), draws nothing while minimized, and
 the audio thread stops producing visualization data when no one is looking.
 
+## Install
+
+Download **`GibAudio-<version>-Setup.exe`** from
+[Releases](https://github.com/EIegance/GibAudio/releases) and run it. It's a single
+offline installer (Windows 10/11, 64-bit): pick the install folder and whether to add
+GibAudio to the Start menu, the desktop, and Windows startup.
+
+When GibAudio opens for the first time, a short setup wizard walks you through it:
+
+1. what you want: mic effects (most people), mic + an EQ on your headphones/speakers,
+   or just trying it out without installing anything;
+2. a look (dark or light);
+3. which mic: talk, and the level bar that moves is yours;
+4. one administrator prompt installs the effect on your mic (and output, if chosen);
+5. a starting sound, plus a few quiet seconds so noise removal and the gate fit your room.
+
+Run it again any time from **Settings > Run setup again**. Uninstalling (Windows
+Settings > Apps) removes GibAudio from every device and puts back whatever it replaced,
+Equalizer APO included.
+
+> **Beta notes.** The installer and the audio effect aren't code-signed yet, so Windows
+> SmartScreen may say "Windows protected your PC" (choose *More info > Run anyway*), and
+> the setup wizard turns on Windows' setting for unsigned audio effects
+> (`DisableProtectedAudioDG`, which Equalizer APO also needs).
+
 ## Using it
 
 ### Option A: system-wide on your mic (APO, recommended)
+
+The setup wizard does this for you; the command-line tool is for scripting and troubleshooting.
 
 The GibAudio APO runs inside Windows' own audio engine, like Equalizer APO does.
 Every app that records from your mic (Discord, OBS, games) gets the processed voice
@@ -112,6 +139,10 @@ build\Release\gibdsp_tests.exe                                         # DSP tes
 build\Release\gibdsp_bench.exe                                         # CPU benchmark
 build\Release\GibAudio.exe --demo                                      # synthetic voice, no mic needed
 ```
+
+Installer: `scripts\package.ps1` builds Release into `build\pkg`, runs every test, and writes
+`dist\GibAudio-<version>-Setup.exe` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`). The version is `GIB_VERSION_LABEL` in `CMakeLists.txt`.
 
 Developer flags: `--module gate|eq|comp|color|input|output`, `--set key=value`,
 `--snapshot out.png` (renders ~2 s of the demo and saves a screenshot), `--live`.

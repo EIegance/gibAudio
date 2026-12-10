@@ -28,8 +28,17 @@ namespace {
 
 float S() { return ImGui::GetFontSize() / 15.0f; }
 
-enum ObStep { kObGoal = 0, kObMic, kObOutput, kObInstall, kObStarting, kObTune, kObDone, kObSteps };
-const char* const kStepNames[kObSteps] = {"Goal", "Mic", "Playback", "Install", "Start", "Sound", "Done"};
+enum ObStep { kObGoal = 0, kObLook, kObMic, kObOutput, kObInstall, kObStarting, kObTune, kObDone, kObSteps };
+const char* const kStepNames[kObSteps] = {"Goal", "Look", "Mic", "Playback", "Install", "Start", "Sound", "Done"};
+
+// The styles offered in setup: two dark, two light (Settings lists them all).
+// First dark one is the default. Swap entries here as better styles land.
+struct ObTheme {
+    int style;
+    bool light;
+};
+constexpr ObTheme kObThemes[] = {{6, false} /* Vintage Rack */, {1, false} /* Graphite Pro */,
+                                 {3, true} /* Matte Cream */, {5, true} /* Daylight */};
 const wchar_t kEapoConfig[] = L"C:\\Program Files\\EqualizerAPO\\config\\config.txt";
 
 std::wstring exeDir() {
@@ -326,6 +335,35 @@ void App::onboardingModal() {
         if (card("##g1", obGoal_ == 1, w, h, "Mic + an EQ on my headphones or speakers", "Everything above, plus a playback EQ on what you hear (replaces Peace / Equalizer APO; it can copy your current EQ).", nullptr)) obGoal_ = 1;
         ImGui::Dummy(ImVec2(0, 4.0f * s));
         if (card("##g2", obGoal_ == 2, w, h, "Just try it first", "Nothing is installed. GibAudio processes your mic inside this window only, so you can hear what it does before installing.", nullptr)) obGoal_ = 2;
+        next = kObLook;
+        break;
+    }
+    case kObLook: {
+        title("Pick a look", "Click one to try it on. You can change it any time in Settings, which has a few more.");
+        const float cw = std::floor((innerW - 14.0f * s) / 2.0f), ch = 92.0f * s;
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        for (int col = 0; col < 2; ++col) {
+            ImGui::SetCursorScreenPos(ImVec2(o.x + col * (cw + 14.0f * s), o.y));
+            ImGui::PushFont(fontTiny());
+            ImGui::TextColored(toVec4(col::textFaint), col ? "LIGHT" : "DARK");
+            ImGui::PopFont();
+            int k = 0;
+            for (const ObTheme& t : kObThemes) {
+                if (t.light != (col == 1)) continue;
+                ImGui::SetCursorScreenPos(ImVec2(o.x + col * (cw + 14.0f * s), o.y + 20.0f * s + k++ * (ch + 10.0f * s)));
+                ImGui::PushID(t.style);
+                if (card("##look", uiStyle() == t.style, cw, ch, uiStyleName(t.style), uiStyleDescription(t.style),
+                         t.style == kDefaultUiStyle ? "DEFAULT" : nullptr) &&
+                    uiStyle() != t.style) {
+                    setUiStyle(t.style);
+                    markDirty();
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + 20.0f * s + 2 * (ch + 10.0f * s)));
+        ImGui::Dummy(ImVec2(innerW, 1.0f));
+        back = kObGoal;
         next = kObMic;
         break;
     }
@@ -390,7 +428,7 @@ void App::onboardingModal() {
             else if (isVirtual(obMics_[(size_t)obMic_].name)) wrapText(col::warm, "That looks like a virtual device. GibAudio works best on the real mic; pick it unless you know you want this one.");
             else wrapText(col::textFaint, "Tip: in Discord, OBS and games, keep choosing this same mic. GibAudio processes it inside Windows.");
         }
-        back = kObGoal;
+        back = kObLook;
         next = obGoal_ == 1 ? kObOutput : obGoal_ == 2 ? kObTune : kObInstall;
         nextOk = obMic_ >= 0 && obMic_ < (int)obMics_.size();
         if (obGoal_ == 2) nextLabel = "Try it";

@@ -606,7 +606,7 @@ const StyleEntry kStyles[] = {
     {"Studio Dark", "The original look: dark graphite panels with teal accents.", studioDark},
     {"Graphite Pro", "Flat, square and neutral: ring knobs, thin meters, check boxes; calm and low-contrast.", graphitePro},
     {"Matte Charcoal", "Boutique hardware: a flat warm-charcoal body, hairlines, matte black knobs, one peach highlight.", matteCharcoal},
-    {"Matte Cream", "The same matte hardware look on a cream body with dark screens (light).", matteCream},
+    {"Matte Cream", "Matte hardware on a warm cream body, with dark screens for the graphs and meters.", matteCream},
     {"Neon", "Synthwave: glass panels, glowing LED-ring knobs and CRT scanlines on deep violet.", neon},
     {"Daylight", "Clean and airy light theme: soft cards, dome knobs and slide switches.", daylight},
     {"Vintage Rack", "The default: dark faceplates with screws, knurled metal knobs, bat switches and LED ladders.", vintageRack},

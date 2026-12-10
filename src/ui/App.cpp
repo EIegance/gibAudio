@@ -1,3 +1,4 @@
+#include "gib_version.h"
 #include "ui/App.h"
 #include "ui/Logo.h"
 #include "engine/ParamsIO.h"
@@ -575,8 +576,8 @@ void App::init(const Options& o) {
     if ((o.persist && !onboarded_ && !o.demo) || opt_.debugOpen.rfind("onboarding", 0) == 0) {
         openOnboarding_ = true;
         if (opt_.debugOpen.size() > 11) {
-            obStep_ = std::clamp(std::atoi(opt_.debugOpen.c_str() + 11), 0, 6);
-            obGoal_ = obStep_ == 2 ? 1 : 0;
+            obStep_ = std::clamp(std::atoi(opt_.debugOpen.c_str() + 11), 0, 7);
+            obGoal_ = obStep_ == 3 ? 1 : 0;   // the Playback step only exists for goal 1
         }
     }
     if (opt_.debugOpen == "playback-preset" && !pbPresets_.empty()) {   // screenshots: first playback preset
@@ -1770,6 +1771,9 @@ void App::settingsModal() {
         ImGui::CloseCurrentPopup();
         openOnboarding();
     }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(toVec4(col::textFaint), "GibAudio " GIB_VERSION_LABEL);
 
     ImGui::Dummy(ImVec2(0, 10.0f * s));
     const float bw = 120.0f * s;

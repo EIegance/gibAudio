@@ -1200,8 +1200,12 @@ const SlotDef* FindSlot(const std::wstring& name) {
     return nullptr;
 }
 
+// Default: next to this program, or in its apo\ subfolder (the installer ships it there
+// so the app folder never holds the copy Windows' audio engine loads).
 std::wstring SourceDll(const Options& o) {
-    return o.dll.empty() ? ExeDir() + L"\\" + kDllName : FullPath(o.dll);
+    if (!o.dll.empty()) return FullPath(o.dll);
+    const std::wstring here = ExeDir() + L"\\" + kDllName, sub = ExeDir() + L"\\apo\\" + kDllName;
+    return FileExists(sub) ? sub : here;   // apo\ first: "here" may be the installed copy itself
 }
 
 // ------------------------------------------------------------------ list / status

@@ -82,8 +82,13 @@ add_executable(GibAudio WIN32
   src/host/ApoClient.cpp
   src/host/PlaybackClient.cpp
   src/host/MicProbe.cpp
+  src/ui/res/app.rc
   ${GIB_UI_SOURCES})
 target_link_libraries(GibAudio PRIVATE gibdsp imgui d3d11 dxgi avrt ole32 windowscodecs comdlg32 shell32)
+# Version shown in the app, on the exe's Details tab and in the installer's name.
+set(GIB_VERSION_LABEL "${PROJECT_VERSION}-beta.1")
+configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/gib_version.h @ONLY)
+target_include_directories(GibAudio PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/src/ui/res)
 # Factory presets ship next to the exe.
 add_custom_command(TARGET GibAudio POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/presets $<TARGET_FILE_DIR:GibAudio>/presets)
