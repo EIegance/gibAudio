@@ -25,11 +25,15 @@
 #include <aclapi.h>
 #include <sddl.h>
 #include <objbase.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <cguid.h>
 #include <shlobj.h>
 #include <knownfolders.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <fstream>
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
@@ -1115,7 +1119,7 @@ bool RestoreProtectedAudioDG() {
 // ------------------------------------------------------------------ options
 
 struct Options {
-    std::wstring command, endpoint, slot = L"sfx", dll, log;
+    std::wstring command, endpoint, slot, dll, log;   // slot empty: efx for mics, sfx for playback
     std::wstring mic, playback;                 // setup: endpoints for the mic chain / playback EQ
     bool micForce = false, playbackForce = false;
     bool force = false, all = false, allowUnsigned = false, fullRestart = false, dryRun = false, help = false;
@@ -1137,7 +1141,8 @@ void PrintUsage() {
         L"  <endpoint>        \"{{guid}}\" or a full MMDevice id \"{{0.0.1.00000000}}.{{guid}}\" (see 'list')\n"
         L"  --all             list: include inactive endpoints. uninstall: every endpoint with a\n"
         L"                    backup, then DllUnregisterServer and delete the installed DLL\n"
-        L"  --slot            FX slot to install into (default sfx; efx is not honored by every driver)\n"
+        L"  --slot            FX slot to install into (default: efx for mics, so raw streams such as Discord's\n"
+        L"                    are processed too; sfx for playback)\n"
         L"  --force           overwrite a slot that already holds another CLSID\n"
         L"  --allow-unsigned  set HKLM\\{}\\{}=1 (unsigned APOs)\n"
         L"  --full-restart    also restart AudioEndpointBuilder (otherwise only if the DLL stays locked)\n"
@@ -1398,49 +1403,114 @@ bool BackupProtectedAudioDG(const std::optional<RegValue>& orig) {
     return WriteValue(k.get(), kDisableProtectedAudioDG, orig ? *orig : RegValue{}) == ERROR_SUCCESS;
 }
 
-int CmdInstall(const Options& o) {
-    if (!o.dryRun && !IsElevated()) return NeedAdmin(L"install");
-    if (o.endpoint.empty()) {
-        Fail(L"install needs an endpoint GUID (see 'list')");
-        return kUsage;
+// What installing gibAudio on one endpoint changes. Mics default to the EFX (endpoint) slot:
+// Windows runs stream effects (SFX/MFX) only for default and communications streams, and voice
+// apps such as Discord open the mic in RAW mode, which skips them. An endpoint effect runs for
+// every stream, and once per device instead of once per app. Playback defaults to SFX.
+struct EndpointPlan {
+    const SlotDef* slot = nullptr;
+    std::vector<Change> changes;
+    bool fxExists = false;
+};
+
+int CmdInstall(const Options& o);
+
+// ------------------------------------------------------------------ EFX check
+
+// Not every driver / Windows build runs endpoint effects (EFX) on a capture device. After
+// installing there, open the mic for a moment and look in apo.log for the effect starting on
+// it. Loaded / not loaded / unknown (the mic could not be opened, e.g. held exclusively).
+enum class LoadCheck { Loaded, NotLoaded, Unknown };
+
+std::wstring ApoLogPath() { return DataDir() + L"\\apo.log"; }
+
+uint64_t ApoLogSize() {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(ApoLogPath().c_str(), GetFileExInfoStandard, &a)) return 0;
+    return (uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
+}
+
+bool OpenCaptureBriefly(const Endpoint& ep, DWORD ms) {
+    const HRESULT ci = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator* en = nullptr;
+    IMMDevice* dev = nullptr;
+    IAudioClient* ac = nullptr;
+    WAVEFORMATEX* wf = nullptr;
+    bool ran = false;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) &&
+        SUCCEEDED(en->GetDevice(ep.DeviceId().c_str(), &dev)) &&
+        SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&ac))) &&
+        SUCCEEDED(ac->GetMixFormat(&wf)) && SUCCEEDED(ac->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2000000, 0, wf, nullptr)) &&
+        SUCCEEDED(ac->Start())) {
+        Sleep(ms);
+        ac->Stop();
+        ran = true;
     }
-    const SlotDef* slot = FindSlot(o.slot);
+    if (wf) CoTaskMemFree(wf);
+    if (ac) ac->Release();
+    if (dev) dev->Release();
+    if (en) en->Release();
+    if (SUCCEEDED(ci)) CoUninitialize();
+    return ran;
+}
+
+// logFrom: apo.log size before the audio service restarted.
+LoadCheck CheckCaptureEffect(const Endpoint& ep, uint64_t logFrom) {
+    std::string guid;
+    for (const wchar_t c : ep.guid) guid += (char)std::toupper((unsigned char)(c & 0x7f));
+    bool opened = false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        opened |= OpenCaptureBriefly(ep, 700);
+        std::ifstream f(ApoLogPath(), std::ios::binary);
+        if (!f) continue;
+        f.seekg(0, std::ios::end);
+        const uint64_t size = (uint64_t)f.tellg();
+        f.seekg(size >= logFrom ? (std::streamoff)logFrom : 0);   // smaller: the log was started anew
+        std::string line;
+        while (std::getline(f, line)) {
+            for (auto& c : line) c = (char)std::toupper((unsigned char)c);
+            if (line.find("INITIALIZE") != std::string::npos && line.find(guid) != std::string::npos &&
+                line.find("DISCOVERY=0") != std::string::npos)
+                return LoadCheck::Loaded;
+        }
+        if (!opened) Sleep(500);
+    }
+    return opened ? LoadCheck::NotLoaded : LoadCheck::Unknown;
+}
+
+int PlanEndpoint(const Options& o, const Endpoint& ep, EndpointPlan& plan) {
+    const std::wstring epPath = ep.KeyPath();
+    RegKey fxRead, propRead;
+    plan.fxExists = OpenRead(HKEY_LOCAL_MACHINE, epPath + L"\\FxProperties", fxRead) == ERROR_SUCCESS;
+    OpenRead(HKEY_LOCAL_MACHINE, epPath + L"\\Properties", propRead);
+    const auto allFx = ReadFxClsids(fxRead.get());
+    auto slotText = [&](const SlotDef* sd) {
+        const auto v = ReadValue(fxRead.get(), FxClsidName(sd->pid));
+        return v ? ValueText(*v) : std::wstring();
+    };
+    auto heldByOther = [&](const SlotDef* sd) {
+        const std::wstring t = slotText(sd);
+        const auto g = ParseGuid(t);
+        return !t.empty() && !(g && *g == GUID_NULL) && !IsGibClsid(t);
+    };
+
+    const SlotDef* slot = o.slot.empty() ? FindSlot(ep.flow == Flow::Capture ? L"efx" : L"sfx") : FindSlot(o.slot);
     if (!slot) {
         Fail(L"--slot must be efx, sfx or mfx (got '{}')", o.slot);
         return kUsage;
     }
-    const auto ep = ResolveEndpoint(o.endpoint);
-    if (!ep) return kFail;
-
-    Out(L"Endpoint: {} {}  {}", FlowName(ep->flow), ep->guid, ep->Display());
-    if (ep->flow == Flow::Render) Out(L"note: this is a RENDER (playback) endpoint.");
-    if (!ep->Active()) Warn(L"the endpoint is {}, not active", DeviceStateName(ep->state));
-
-    // --- DLL source
-    const std::wstring src = SourceDll(o), dst = InstalledDll();
-    const bool haveSrc = FileExists(src), haveDst = FileExists(dst);
-    const bool copy = haveSrc && !SamePath(src, dst);
-    if (!haveSrc && !haveDst) {
-        Fail(L"{} not found (and nothing installed at {})", src, dst);
-        return kFail;
+    if (o.slot.empty() && ep.flow == Flow::Capture && heldByOther(slot) && !o.force) {
+        Warn(L"the EFX slot of this mic holds {} ({}); using the SFX slot instead. Apps that open the mic in raw "
+             L"mode (Discord) will then get it unprocessed.",
+             slotText(slot), ClsidDescription(slotText(slot)));
+        slot = FindSlot(L"sfx");
     }
-    if (!haveSrc && !o.dll.empty()) {
-        Fail(L"--dll {} not found", src);
-        return kFail;
-    }
-    if (!haveSrc) Warn(L"{} not found; keeping the installed {}", src, dst);
-
-    // --- current state
-    const std::wstring epPath = ep->KeyPath();
-    RegKey fxRead, propRead;
-    const bool fxExists = OpenRead(HKEY_LOCAL_MACHINE, epPath + L"\\FxProperties", fxRead) == ERROR_SUCCESS;
-    OpenRead(HKEY_LOCAL_MACHINE, epPath + L"\\Properties", propRead);
+    plan.slot = slot;
     const std::wstring clsidName = FxClsidName(slot->pid), modesName = FxModesName(slot->pid);
     const auto curClsid = ReadValue(fxRead.get(), clsidName);
     const auto curModes = ReadValue(fxRead.get(), modesName);
-    const auto allFx = ReadFxClsids(fxRead.get());
 
-    std::vector<Change> changes;
+    std::vector<Change>& changes = plan.changes;
     const std::wstring curText = curClsid ? ValueText(*curClsid) : L"";
     const bool alreadyOurs = curClsid && curClsid->type == REG_SZ && IsGibClsid(curText);
     const auto curGuid = ParseGuid(curText);
@@ -1483,6 +1553,26 @@ int CmdInstall(const Options& o) {
                            std::format(L"{} processing modes += DEFAULT", slot->label)});
     }
 
+    // gibAudio in another slot of this endpoint (older versions put mics in SFX): take it out
+    // there, or the voice would be processed twice. Back to what was there before gibAudio.
+    for (const auto& other : kSlots) {
+        if (other.pid == slot->pid) continue;
+        const std::wstring name = FxClsidName(other.pid);
+        const auto v = ReadValue(fxRead.get(), name);
+        if (!v || !HasGib(*v)) continue;
+        RegValue after{};   // absent marker: delete the value
+        if (v->type == REG_MULTI_SZ) {
+            auto items = MultiSz(v->data);
+            std::erase_if(items, [](const std::wstring& x) { return IsGibClsid(x); });
+            if (!items.empty()) after = MultiSzValue(items);
+        } else {
+            RegKey bk;
+            if (OpenRead(HKEY_LOCAL_MACHINE, BackupPath(ep.guid) + L"\\FxProperties", bk) == ERROR_SUCCESS)
+                if (const auto orig = ReadValue(bk.get(), name); orig && !HasGib(*orig)) after = *orig;
+        }
+        changes.push_back({L"FxProperties", name, v, after, std::format(L"{} slot: gibAudio moved to {}", other.label, slot->label)});
+    }
+
     const auto fxDisabled = ReadValue(propRead.get(), kPkeyFxDisabled);
     if (AsDword(fxDisabled).value_or(0) == 1)
         changes.push_back({L"Properties", kPkeyFxDisabled, fxDisabled, DwordValue(0),
@@ -1498,6 +1588,54 @@ int CmdInstall(const Options& o) {
                  L"the modern (SFX/MFX/EFX) effects of an endpoint, so it may stop running.",
                  FxPidLabel(f.pid), ValueText(f.value));
     }
+    return kOk;
+}
+
+// Writes one planned value; the absent marker deletes it.
+LONG PutValue(HKEY k, const std::wstring& name, const RegValue& v) {
+    if (!IsAbsentMarker(v)) return WriteValue(k, name, v);
+    const LONG r = RegDeleteValueW(k, name.c_str());
+    return r == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : r;
+}
+
+int CmdInstall(const Options& o) {
+    if (!o.dryRun && !IsElevated()) return NeedAdmin(L"install");
+    if (o.endpoint.empty()) {
+        Fail(L"install needs an endpoint GUID (see 'list')");
+        return kUsage;
+    }
+    if (!o.slot.empty() && !FindSlot(o.slot)) {
+        Fail(L"--slot must be efx, sfx or mfx (got '{}')", o.slot);
+        return kUsage;
+    }
+    const auto ep = ResolveEndpoint(o.endpoint);
+    if (!ep) return kFail;
+
+    Out(L"Endpoint: {} {}  {}", FlowName(ep->flow), ep->guid, ep->Display());
+    if (ep->flow == Flow::Render) Out(L"note: this is a RENDER (playback) endpoint.");
+    if (!ep->Active()) Warn(L"the endpoint is {}, not active", DeviceStateName(ep->state));
+
+    // --- DLL source
+    const std::wstring src = SourceDll(o), dst = InstalledDll();
+    const bool haveSrc = FileExists(src), haveDst = FileExists(dst);
+    const bool copy = haveSrc && !SamePath(src, dst);
+    if (!haveSrc && !haveDst) {
+        Fail(L"{} not found (and nothing installed at {})", src, dst);
+        return kFail;
+    }
+    if (!haveSrc && !o.dll.empty()) {
+        Fail(L"--dll {} not found", src);
+        return kFail;
+    }
+    if (!haveSrc) Warn(L"{} not found; keeping the installed {}", src, dst);
+
+    EndpointPlan plan;
+    if (const int pr = PlanEndpoint(o, *ep, plan); pr != kOk) return pr;
+    const SlotDef* slot = plan.slot;
+    const std::vector<Change>& changes = plan.changes;
+    const bool fxExists = plan.fxExists;
+    const std::wstring epPath = ep->KeyPath();
+
     const auto dg = ReadProtectedAudioDG();
     const bool dgOk = AsDword(dg).value_or(0) == 1;
     const bool setDg = !dgOk && o.allowUnsigned;
@@ -1511,7 +1649,8 @@ int CmdInstall(const Options& o) {
     Out(L"  DllRegisterServer on {}", dst);
     Out(L"  create {}\\endpoints with Users/LOCAL SERVICE modify rights", DataDir());
     if (!fxExists) Out(L"  create FxProperties key under HKLM\\{}", epPath);
-    for (const auto& c : changes) Out(L"  {}: {}\\{}  {} -> {}", c.what, c.sub, c.name, Describe(c.before), ValueText(c.after));
+    for (const auto& c : changes)
+        Out(L"  {}: {}\\{}  {} -> {}", c.what, c.sub, c.name, Describe(c.before), IsAbsentMarker(c.after) ? L"(deleted)" : ValueText(c.after));
     if (changes.empty()) Out(L"  (endpoint registry already configured)");
     if (setDg) Out(L"  set HKLM\\{}\\{} = 1", kAudioPolicyKey, kDisableProtectedAudioDG);
     Out(L"  restart Audiosrv{}", o.fullRestart ? L" and AudioEndpointBuilder" : L"");
@@ -1551,6 +1690,7 @@ int CmdInstall(const Options& o) {
     ServiceSession svc;
     if (!svc.Stop(L"Audiosrv")) return kFail;
     if (o.fullRestart && !svc.Stop(L"AudioEndpointBuilder")) return kFail;
+    const uint64_t logFrom = ApoLogSize();
 
     // 3. DLL, registration, data dirs, FxProperties
     if (copy) {
@@ -1564,7 +1704,7 @@ int CmdInstall(const Options& o) {
     bool ok = true;
     for (const auto& c : changes) {
         const HKEY k = c.sub == L"Properties" ? propW.get() : fxW.get();
-        r = WriteValue(k, c.name, c.after);
+        r = PutValue(k, c.name, c.after);
         if (r != ERROR_SUCCESS) {
             Fail(L"cannot write {}\\{}: {} (the backup is kept: 'uninstall {}' restores it)", c.sub, c.name,
                  ErrText(r), ep->guid);
@@ -1589,10 +1729,24 @@ int CmdInstall(const Options& o) {
     // 5. report
     Out(L"");
     Out(L"Installed gibAudio into the {} slot of {} {}.", slot->label, ep->guid, ep->Display());
-    for (const auto& c : changes) Out(L"  changed {}: {} -> {}", c.name, Describe(c.before), ValueText(c.after));
+    for (const auto& c : changes)
+        Out(L"  changed {}: {} -> {}", c.name, Describe(c.before), IsAbsentMarker(c.after) ? L"(deleted)" : ValueText(c.after));
     for (const auto& c : changes)
         if (c.sub == L"Properties") Out(L"  NOTE: audio enhancements had been disabled on this endpoint; they are now enabled.");
     if (setDg) Out(L"  set {} = 1 (was {}).", kDisableProtectedAudioDG, Describe(dg));
+    if (ep->flow == Flow::Capture && slot->pid == 7 && o.slot.empty()) {
+        const LoadCheck lc = CheckCaptureEffect(*ep, logFrom);
+        if (lc == LoadCheck::NotLoaded) {
+            Warn(L"Windows did not start the effect in this mic's EFX slot (the driver doesn't run endpoint effects). "
+                 L"Moving it to the SFX slot; apps that open the mic in raw mode (Discord) will get it unprocessed.");
+            Options one = o;
+            one.slot = L"sfx";
+            one.dll = dst;
+            return CmdInstall(one);
+        }
+        if (lc == LoadCheck::Loaded) Out(L"Checked: the effect runs on this mic, for every app (raw streams too).");
+        else Out(L"Could not open the mic to check that the effect runs (another app may hold it exclusively).");
+    }
     Out(L"Apps that had the device open (Voicemeeter, Discord, games) may need to reopen it.");
     return kOk;
 }
@@ -1849,15 +2003,73 @@ int CmdUpdate(const Options& o) {
     Out(L"Installed: {}", FileInfoText(before));
     Out(L"New:       {}", FileInfoText(GetFileInfo(src)));
 
+    // Mics installed by older versions sit in the SFX slot, which raw streams (Discord) skip:
+    // move them to the EFX slot in the same audio restart.
+    struct Move {
+        Endpoint ep;
+        EndpointPlan plan;
+    };
+    std::vector<Move> moves;
+    for (const auto& e : AllEndpoints()) {
+        if (e.flow != Flow::Capture || !EndpointHasGib(e)) continue;
+        Options one = o;
+        one.slot.clear();
+        one.force = false;
+        EndpointPlan p;
+        if (PlanEndpoint(one, e, p) != kOk || p.slot->pid != 7 || p.changes.empty()) continue;
+        moves.push_back({e, std::move(p)});
+    }
+    if (!moves.empty() && !EnableBackupRestorePrivileges()) return kFail;
+    std::erase_if(moves, [](const Move& m) {
+        RegKey epW, fxW;
+        LONG r = OpenPrivileged(HKEY_LOCAL_MACHINE, m.ep.KeyPath(), epW);
+        if (r == ERROR_SUCCESS) r = OpenPrivileged(epW.get(), L"FxProperties", fxW);
+        if (r != ERROR_SUCCESS || !WriteBackup(m.ep, m.plan.changes, !m.plan.fxExists)) {
+            Warn(L"mic {} {}: cannot move gibAudio to the EFX slot ({}); leaving it as it is", m.ep.guid, m.ep.Display(), ErrText(r));
+            return true;
+        }
+        return false;
+    });
+
     ServiceSession svc;
     if (!svc.Stop(L"Audiosrv")) return kFail;
     if (o.fullRestart && !svc.Stop(L"AudioEndpointBuilder")) return kFail;
+    const uint64_t logFrom = ApoLogSize();
     WaitForDllRelease(svc, dst);
     if (!PlaceDll(src, dst)) return kFail;
     Out(L"Copied {} -> {}", src, dst);
     if (!RegisterInstalledDll(dst)) return kFail;
     if (!EnsureDataDirs()) return kFail;
+    bool ok = true;
+    for (const auto& m : moves) {
+        RegKey epW, fxW, propW;
+        LONG r = OpenPrivileged(HKEY_LOCAL_MACHINE, m.ep.KeyPath(), epW);
+        if (r == ERROR_SUCCESS) r = OpenPrivileged(epW.get(), L"FxProperties", fxW);
+        for (const auto& c : m.plan.changes) {
+            if (r != ERROR_SUCCESS) break;
+            if (c.sub == L"Properties" && !propW.get()) r = OpenPrivileged(epW.get(), L"Properties", propW);
+            if (r == ERROR_SUCCESS) r = PutValue(c.sub == L"Properties" ? propW.get() : fxW.get(), c.name, c.after);
+        }
+        if (r != ERROR_SUCCESS) {
+            Fail(L"mic {}: moving gibAudio to the EFX slot failed: {} ('uninstall {}' restores the backup)", m.ep.guid, ErrText(r), m.ep.guid);
+            ok = false;
+        } else {
+            Out(L"Mic {} {}: gibAudio moved to the EFX slot (raw streams such as Discord's are processed now).", m.ep.guid, m.ep.Display());
+        }
+    }
     if (!svc.RestartAll()) return kFail;
+    for (const auto& m : moves) {
+        if (CheckCaptureEffect(m.ep, logFrom) != LoadCheck::NotLoaded) continue;
+        Warn(L"mic {}: Windows did not start the effect in the EFX slot; moving it back to SFX", m.ep.guid);
+        Options one = o;
+        one.command = L"install";
+        one.endpoint = m.ep.guid;
+        one.slot = L"sfx";
+        one.dll = dst;
+        one.force = false;
+        if (CmdInstall(one) != kOk) ok = false;
+    }
+    if (!ok) return kFail;
     Out(L"Updated {}: {}", dst, FileInfoText(GetFileInfo(dst)));
     return kOk;
 }

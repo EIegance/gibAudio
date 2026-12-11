@@ -125,14 +125,19 @@ The same `VoiceChain` runs in several hosts:
   at any rate/channel count (input = output format), processes in place, and writes the
   mono voice to every channel (so the M-Track's "left-only stereo" becomes dual-mono).
 - Installed by `gibAudioApoSetup.exe` (elevated) into the capture endpoint's `FxProperties`.
-  The default slot is **SFX** (stream effect, one instance per recording app, the
-  slot Equalizer APO uses). EFX was not honored by the USB Audio class driver in testing. It backs up the previous values and restarts
+  On mics the default slot is **EFX** (endpoint effect): Windows runs stream effects (SFX/MFX)
+  only for default and communications streams, and voice apps such as Discord open the mic in
+  **raw** mode, which skips them. An endpoint effect runs for every stream, once per device.
+  After installing, the tool opens the mic and checks `apo.log` that the effect started; if the
+  driver ignores EFX it moves gibAudio to SFX (one instance per recording app, the slot
+  Equalizer APO uses). `update` moves mics installed in SFX by older versions. Playback
+  devices use SFX. It backs up the previous values and restarts
   `Audiosrv`. The DLL is copied to `%ProgramFiles%\gibAudio` because `audiodg.exe` runs as
   LocalService and can't read user drives.
 - UI link: the APO creates the named section `Global\gibAudio.<endpoint-guid>`
   (`Local\` when it lacks `SeCreateGlobalPrivilege`, e.g. in tests) that holds the whole
   `SharedState`, with a DACL letting authenticated users map it. The UI opens it, writes
-  params through the seqlock and reads telemetry. If several instances run (SFX mode),
+  params through the seqlock and reads telemetry. If several instances run (a mic in SFX),
   one "owner" publishes telemetry, and another takes over
   if the owner goes quiet for 0.5 s.
 - Persistence: the UI saves `%ProgramData%\gibAudio\endpoints\<guid>.ini`; the APO loads it
