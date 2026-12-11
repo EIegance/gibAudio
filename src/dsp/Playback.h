@@ -5,8 +5,10 @@
 //   -> up to 24 parametric bands (each on all or selected channels) -> clip guard
 //
 // Works on interleaved float frames with 1..8 channels in place (what an APO gets).
-// Zero latency; the clip guard is a stereo-linked peak limiter with instant attack
-// that only acts when the signal would otherwise clip.
+// Zero latency; the optional clip guard (off by default, as in Equalizer APO / Peace) is a
+// stereo-linked peak limiter with instant attack that only acts when the signal would
+// otherwise clip. On loud, bass-heavy music it rides the level of the whole mix, which
+// sounds quieter and pumps, so it is opt-in. It also switches the enhancer's output guard.
 #pragma once
 #include "dsp/Biquad.h"
 #include "dsp/Enhance.h"
@@ -54,7 +56,7 @@ struct PlaybackParams {
     float balance = 0.0f;                 // -1 (left only) .. +1 (right only), constant-power-ish
     int32_t numBands = 0;
     PbBand bands[kPbBands];
-    int32_t clipGuard = 1;
+    int32_t clipGuard = 0;
     float ceilingDb = -0.3f;
     PbMode mode;                          // optional layer on top (pbm.* keys)
 };

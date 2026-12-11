@@ -108,6 +108,8 @@ public:
     void prepare(double fs, int channels);   // allocates; call off the audio thread
     void setParams(const EnhanceParams& p);  // values are sanitized (clamped, NaN = off); changes ramp in
     void reset();                            // clears state, jumps to the current params (no ramp)
+    // The output guard (stage 6) is on unless switched off: PlaybackChain ties it to its clip guard.
+    void setGuard(bool on) { guardOn_ = on; }
     void process(float* interleaved, int frames);
 
     static constexpr int latencySamples() { return 0; }
@@ -167,6 +169,7 @@ private:
     float roomHpG_ = 0, roomLpG_ = 0;
 
     bool actW_ = false, actB_ = false, actL_ = false, actD_ = false, actV_ = false, actG_ = false, actRoom_ = false;
+    bool guardOn_ = true;
 
     // 1. width
     Ramp wR_;

@@ -35,7 +35,8 @@
   Boost, or your own) adds its own bands plus **enhancements**: virtual speakers (a head
   model, so sound comes from in front of you), footstep/detail lift, blast taming, a
   loudness leveler and stereo width. Everything on the playback side adds **zero latency**:
-  in-place filters, no buffering, no lookahead (the tests check it sample by sample).
+  in-place filters, no buffering, no lookahead (the tests check it sample by sample). Like
+  Peace, nothing rides your level unless you switch on the optional clip guard.
 - **Compressor + Leveler**: soft knee, auto makeup, parallel mix. The Leveler lifts
   quiet speech toward a target (e.g. -30 dB), never boosts anything below a floor, and
   pushes sounds under the floor (room noise, breaths, distant sounds) further down with
@@ -122,7 +123,7 @@ Run it again any time from **Settings > Run setup again**. Uninstalling (Windows
 Settings > Apps) removes gibAudio from every device and puts back whatever it replaced,
 Equalizer APO included.
 
-> **Beta notes.** The installer and the audio effect aren't code-signed yet, so Windows
+> **Notes.** The installer and the audio effect aren't code-signed yet, so Windows
 > SmartScreen may say "Windows protected your PC" (choose *More info > Run anyway*), and
 > the setup wizard turns on Windows' setting for unsigned audio effects
 > (`DisableProtectedAudioDG`, which Equalizer APO also needs).

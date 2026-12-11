@@ -285,8 +285,9 @@ void Enhancer::control(bool snap) {
     actV_ = needV;
 
     // 6. guard
-    actG_ = needW || needB || needL || needD || needV || gG_ != 1.0f;
-    idle_ = !actG_;
+    const bool anyFx = needW || needB || needL || needD || needV;
+    actG_ = guardOn_ && (anyFx || gG_ != 1.0f);
+    idle_ = !anyFx && !actG_;
 }
 
 // ---------------------------------------------------------------- audio

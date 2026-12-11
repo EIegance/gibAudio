@@ -976,7 +976,9 @@ void playbackPage(App& a, const ImRect& area) {
         toggleAt("EQ on", &pb.enabled, "Turn the whole playback EQ on or off (the top-right BYPASS does the same on this page).");
         toggleAt("Swap L/R", &pb.swapLR, "Swap the left and right channels (like Peace's Copy: L=R R=L).");
         toggleAt("Mono", &pb.mono, "Both ears get (L+R)/2.");
-        toggleAt("Clip guard", &pb.clipGuard, "Turns the level down for a moment when the EQ would clip (no distortion, no added latency).");
+        toggleAt("Clip guard", &pb.clipGuard, "Off (default, like Equalizer APO / Peace): nothing changes your level; peaks above 0 dB can clip.\n"
+                 "On: turns the whole mix down for a moment whenever a peak would clip. Safe, but on loud, bass-heavy "
+                 "music it makes everything quieter and the bass pump. Lowering PREAMP is the cleaner fix.");
         ImGui::PopID();
     }
 }
@@ -1263,7 +1265,7 @@ void Layouts::playback2(App& a, const ImRect& area) {
         float x = main.Min.x + 4.0f * s + ImGui::CalcTextSize(t).x + 16.0f * s;
         const bool clip = peak > 0.05f;
         if (!pb.enabled) std::snprintf(t, sizeof(t), "EQ off");
-        else if (clip) std::snprintf(t, sizeof(t), pb.clipGuard ? "%.1f dB over: the clip guard will turn it down" : "%.1f dB over: loud parts can clip", peak);
+        else if (clip) std::snprintf(t, sizeof(t), pb.clipGuard ? "%.1f dB over: the clip guard will turn loud parts down" : "%.1f dB over: loud parts can clip (lower PREAMP by that much)", peak);
         else std::snprintf(t, sizeof(t), "%.1f dB headroom, no clipping", -peak);
         dl->AddText(ImVec2(x, ty), !pb.enabled ? col::textFaint : clip ? col::warm : col::open, t);
         x += ImGui::CalcTextSize(t).x + 14.0f * s;
@@ -1558,7 +1560,9 @@ void Layouts::playback2(App& a, const ImRect& area) {
                 Toggle(label, v, tip, r.GetWidth());
                 ty += fh + 5.0f * s;
             };
-            toggleAt("Clip guard", &pb.clipGuard, "Turns the level down for a moment when the EQ would clip (no distortion, no added latency).");
+            toggleAt("Clip guard", &pb.clipGuard, "Off (default, like Equalizer APO / Peace): nothing changes your level; peaks above 0 dB can clip.\n"
+                 "On: turns the whole mix down for a moment whenever a peak would clip. Safe, but on loud, bass-heavy "
+                 "music it makes everything quieter and the bass pump. Lowering PREAMP is the cleaner fix.");
             toggleAt("Swap L/R", &pb.swapLR, "Swap the left and right channels (like Peace's Copy: L=R R=L).");
             toggleAt("Mono", &pb.mono, "Both ears get (L+R)/2.");
         }

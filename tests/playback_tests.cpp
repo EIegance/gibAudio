@@ -460,6 +460,7 @@ static void testClipGuard() {
         PlaybackChain ch;
         ch.prepare(48000, 2);
         PlaybackParams p;
+        p.clipGuard = 1;
         p.preampDb = 12.0f;
         p.ceilingDb = ceil;
         p.numBands = 1;
@@ -483,10 +484,103 @@ static void testClipGuard() {
     // Quiet signals pass untouched.
     PlaybackChain ch;
     ch.prepare(48000, 2);
-    ch.setParams(PlaybackParams{});
+    PlaybackParams on;
+    on.clipGuard = 1;
+    ch.setParams(on);
     std::vector<float> x(2000, 0.3f);
     runChain(ch, x);
     CHECK(x.back() == 0.3f && ch.guardDb() == 0.0f, "no guard below the ceiling");
+}
+
+// The owner's speaker config (imported from Peace) on loud, bass-heavy music. With the guard
+// on, every kick that goes over ducks the whole mix: quieter, pumping bass. Off (the default,
+// as in Peace) nothing rides the level: the output is exactly the EQ's.
+static void testGuardOffByDefault() {
+    std::printf("clip guard: off by default, nothing rides the level\n");
+    CHECK(defaultPlaybackParams().clipGuard == 0, "the clip guard is off by default");
+    const char* cfg =
+        "pb.on = 1\npb.preamp = -2.5\npb.trim.L = 0\npb.trim.R = 1.2\npb.swap = 1\npb.bands = 7\n"
+        "pb.band1 = on lowshelf 28 Hz 2.5 dB slope 0.917 ch all\npb.band2 = on peak 223 Hz -6.6 dB Q 0.412 ch all\n"
+        "pb.band3 = on peak 791 Hz 2.4 dB Q 1.277 ch all\npb.band4 = on peak 2335 Hz -0.9 dB Q 1.414 ch all\n"
+        "pb.band5 = on peak 2451 Hz 0.5 dB Q 2.998 ch all\npb.band6 = on peak 3596 Hz -3 dB Q 2.133 ch all\n"
+        "pb.band7 = on peak 4868 Hz 1.6 dB Q 1.826 ch all\n";
+    PlaybackParams p;
+    std::string err;
+    CHECK(deserializePlayback(cfg, p, &err), "config: %s", err.c_str());
+    CHECK(p.clipGuard == 0, "a config without pb.guard leaves the guard off");
+    for (int c = 0; c < 2; ++c) {
+        float best = -99, bestF = 0;
+        for (double f = 20; f < 20000; f *= 1.02) {
+            const float r = PlaybackChain::responseDb(p, 48000, f, c, kPbAll);
+            if (r > best) best = r, bestF = (float)f;
+        }
+        std::printf("  %s: most gain %+.2f dB at %.0f Hz; at 40 Hz %+.2f, 60 Hz %+.2f, 100 Hz %+.2f, 1 kHz %+.2f\n", c ? "R" : "L", best, bestF,
+                    PlaybackChain::responseDb(p, 48000, 40, c, kPbAll), PlaybackChain::responseDb(p, 48000, 60, c, kPbAll),
+                    PlaybackChain::responseDb(p, 48000, 100, c, kPbAll), PlaybackChain::responseDb(p, 48000, 1000, c, kPbAll));
+    }
+    // 4 s of loud music as a player hands it over: a 40 Hz kick every 0.5 s over a steady bed.
+    // Lossy decoding (MP3, AAC, Ogg) of a master that peaks at 0 dBFS gives peaks 1-2 dB *over*
+    // full scale, and Windows passes floats on unclipped. +3 dBFS here, so the guard has overs to catch.
+    const int fs = 48000, n = fs * 4;
+    std::vector<float> music((size_t)n * 2);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> g(0.0f, 1.0f);
+    for (int i = 0; i < n; ++i) {
+        const float t = (float)(i % (fs / 2)) / fs;
+        const float kick = 0.62f * std::exp(-t * 9.0f) * (float)std::sin(2.0 * kPi * 40.0 * t);
+        const float bed = 0.18f * (float)std::sin(2.0 * kPi * 220.0 * i / fs) + 0.06f * g(rng);
+        music[(size_t)i * 2] = kick + bed;
+        music[(size_t)i * 2 + 1] = kick + 0.9f * bed;
+    }
+    float pk = 0;
+    for (float v : music) pk = std::max(pk, std::fabs(v));
+    for (float& v : music) v *= 1.41f / pk;   // +3 dBFS
+    auto run = [&](int guard, float& guardDb) {
+        PlaybackParams q = p;
+        q.clipGuard = guard;
+        PlaybackChain ch;
+        ch.prepare(fs, 2);
+        ch.setParams(q);
+        std::vector<float> x = music;
+        float worst = 0;
+        for (int i = 0; i < n; i += 480) {
+            ch.process(x.data() + (size_t)i * 2, std::min(480, n - i));
+            worst = std::min(worst, ch.guardDb());
+        }
+        guardDb = worst;
+        return x;
+    };
+    float offDb = 0, onDb = 0;
+    const auto off = run(0, offDb);
+    const auto on = run(1, onDb);
+    CHECK(offDb == 0.0f, "guard off: never turns anything down (%.2f dB)", offDb);
+    // Level of the kicks, on vs off.
+    double eOff = 0, eOn = 0;
+    for (size_t i = 0; i < off.size(); ++i) eOff += (double)off[i] * off[i], eOn += (double)on[i] * on[i];
+    const double lossDb = 10.0 * std::log10(eOn / eOff);
+    std::printf("  guard on: up to %.1f dB of gain riding, %.2f dB quieter overall\n", onDb, lossDb);
+    CHECK(onDb < -0.5f, "guard on: overs in the music make it ride the whole mix: %.2f dB", onDb);
+
+    // The mode's enhancer has its own output guard: it follows the same switch.
+    PlaybackParams m = p;
+    m.mode.enabled = 1;
+    m.mode.enhance.enabled = 1;
+    m.mode.enhance.width = 2.0f;
+    PlaybackChain ch;
+    ch.prepare(fs, 2);
+    ch.setParams(m);
+    std::vector<float> x = music;
+    runChain(ch, x, 480);
+    float over = 0;
+    for (float v : x) over = std::max(over, std::fabs(v));
+    CHECK(over > 1.0f, "guard off: the enhancer doesn't limit either (peak %.2f)", over);
+    m.clipGuard = 1;
+    ch.setParams(m);
+    x = music;
+    runChain(ch, x, 480);
+    over = 0;
+    for (float v : x) over = std::max(over, std::fabs(v));
+    CHECK(over <= 1.0f, "guard on: nothing goes over (peak %.3f)", over);
 }
 
 // Sine amplitude (exact DFT bin when f * n / fs is an integer).
@@ -775,6 +869,7 @@ int main(int argc, char** argv) {
     testImportPeaceMisc();
     testChainOps();
     testClipGuard();
+    testGuardOffByDefault();
     testSineThroughPeak();
     testVsMeasuredEapo();
     testPresetFile();

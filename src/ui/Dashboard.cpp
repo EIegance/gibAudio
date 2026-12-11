@@ -326,7 +326,9 @@ void Layouts::dashboard(App& a, const ImRect& area, float dt) {
             ImGui::PopFont();
             const float tx = r.Max.x - togW;
             ImGui::SetCursorScreenPos(ImVec2(tx, r.Min.y));
-            Toggle("Clip guard", &pb.clipGuard, "Turns the level down for a moment when the EQ would clip (no distortion, no added latency).", togW);
+            Toggle("Clip guard", &pb.clipGuard, "Off (default, like Equalizer APO / Peace): nothing changes your level; peaks above 0 dB can clip.\n"
+                 "On: turns the whole mix down for a moment whenever a peak would clip. Safe, but on loud, bass-heavy "
+                 "music it makes everything quieter and the bass pump. Lowering PREAMP is the cleaner fix.", togW);
             ImGui::SetCursorScreenPos(ImVec2(tx, r.Min.y + fh + 5.0f * s));
             Toggle("Swap L/R", &pb.swapLR, "Swap the left and right channels.", togW);
             ImGui::SetCursorScreenPos(ImVec2(tx, r.Min.y + 2 * (fh + 5.0f * s)));

@@ -326,6 +326,7 @@ void PlaybackChain::setParams(const PlaybackParams& p) {
     };
     add(p.bands, p.numBands, kPbBands);
     if (p.mode.enabled) add(p.mode.bands, p.mode.numBands, kPbModeBands);
+    enh_.setGuard(p.clipGuard != 0);
     enh_.setParams(p.mode.enabled ? p.mode.enhance : EnhanceParams{});
     const float modeGain = p.mode.enabled ? p.mode.gainDb : 0.0f;
     for (int c = 0; c < kPbMaxCh; ++c) gain_[c] = dbToLin(p.preampDb + modeGain + p.channelGainDb[c]);
