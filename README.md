@@ -119,9 +119,10 @@ When gibAudio opens for the first time, a short setup wizard walks you through i
 5. a starting sound, a few quiet seconds so the gate fits your room, and whether to
    switch on AI Denoise.
 
-Run it again any time from **Settings > Run setup again**. Uninstalling (Windows
-Settings > Apps) removes gibAudio from every device and puts back whatever it replaced,
-Equalizer APO included.
+Run it again any time from **Settings > Run setup again**. To take gibAudio off one device:
+**Settings > Remove from this mic**, or **Remove from this device** on the Playback page.
+Uninstalling (Windows Settings > Apps) removes gibAudio from every device. Each way puts
+back whatever it replaced, Equalizer APO included.
 
 > **Notes.** The installer and the audio effect aren't code-signed yet, so Windows
 > SmartScreen may say "Windows protected your PC" (choose *More info > Run anyway*), and

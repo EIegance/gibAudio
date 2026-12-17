@@ -261,8 +261,21 @@ void App::pbTick() {
         pbSetupProc_ = nullptr;
         pbScanT_ = -1e9;   // rescan the devices now
         pbLink_.disconnect();
-        if (code == 0) notify(pbSetupWhat_ + " done. Restart the app that is playing if you don't hear the EQ yet.");
-        else notify(pbSetupWhat_ + " failed (code " + std::to_string(code) + "). Log: " + toUtf8(pbSetupLog_), 15.0);
+        if (code != 0) notify(pbSetupWhat_ + " failed (code " + std::to_string(code) + "). Log: " + toUtf8(pbSetupLog_), 15.0);
+        else if (micRemoveGuid_.empty()) notify(pbSetupWhat_ + " done. Restart the app that is playing if you don't hear the EQ yet.");
+        else notify("gibAudio is off your mic now. Apps that were recording (Discord) may need to rejoin or restart.");
+        if (!micRemoveGuid_.empty()) {
+            refreshDevices();
+            bool still = false;
+            for (const auto& e : apoEps_) still |= e.guid == micRemoveGuid_;
+            if (!still && apoMode_ && apoGuid_ == micRemoveGuid_) {   // back to the plain mic
+                apoMode_ = false;
+                apoGuid_.clear();
+                restartEngine();
+                markDirty();
+            }
+            micRemoveGuid_.clear();
+        }
     }
 }
 

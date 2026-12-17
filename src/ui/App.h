@@ -219,6 +219,8 @@ private:
     char presetFilter_[48] = "";
     char renameBuf_[64] = "";
     bool confirmDelete_ = false;
+    bool confirmMicRemove_ = false;   // Settings > SETUP: "Remove from this mic" asked to confirm
+    std::wstring micRemoveGuid_;      // the mic an uninstall started by that button is removing from
     int saveCat_ = -1;                          // category of the open "Save preset" dialog
     bool openSave_ = false, openResetAll_ = false, openSettings_ = false;
     int32_t closeToTray_ = 1, minimizeToTray_ = 0, alwaysOnTop_ = 0, startHidden_ = 1;

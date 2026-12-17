@@ -1861,18 +1861,49 @@ void App::settingsModal() {
 
     // ---- setup
     heading("SETUP");
+    static bool scrollToConfirm = false;   // the confirmation row was just shown: bring it into view
     if (TextButton("Run setup again", Icon::Bolt, "The first-run wizard: pick your mic (and playback device), install, pick a starting sound.")) {
         ImGui::CloseCurrentPopup();
         openOnboarding();
     }
+    const bool micApo = apoMode_ && !apoGuid_.empty();
+    if (micApo && !confirmMicRemove_) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(pbSetupProc_ != nullptr);
+        if (TextButton("Remove from this mic", Icon::Minus,
+                       "Uninstalls the gibAudio effect from your mic and puts back what was there before. Apps then get your "
+                       "unprocessed mic. Your settings are kept. Asks for administrator rights; Windows audio restarts for a moment.")) {
+            confirmMicRemove_ = true;
+            scrollToConfirm = true;
+        }
+        ImGui::EndDisabled();
+    }
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(toVec4(col::textFaint), "gibAudio " GIB_VERSION_LABEL);
+    if (micApo && confirmMicRemove_) {
+        std::string mic = "this mic";
+        for (const auto& e : apoEps_)
+            if (e.guid == apoGuid_) mic = utf8(e.name);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(toVec4(col::warm), "Remove gibAudio from %s? Apps will get your unprocessed mic.", mic.c_str());
+        if (TextButton("Yes, remove it", Icon::Minus, nullptr)) {
+            confirmMicRemove_ = false;
+            if (pbRunSetup(L"uninstall \"" + apoGuid_ + L"\"", "Removing gibAudio from the mic")) micRemoveGuid_ = apoGuid_;
+        }
+        ImGui::SameLine();
+        if (TextButton("Cancel", Icon::None, nullptr)) confirmMicRemove_ = false;
+        if (scrollToConfirm) ImGui::SetScrollHereY(1.0f);
+        scrollToConfirm = false;
+    }
 
     ImGui::Dummy(ImVec2(0, 10.0f * s));
     const float bw = 120.0f * s;
     ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - bw);
-    if (TextButton("Done", Icon::None, nullptr, bw, true) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (TextButton("Done", Icon::None, nullptr, bw, true) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        confirmMicRemove_ = false;
+        ImGui::CloseCurrentPopup();
+    }
     if (changed) markDirty();
     ImGui::EndPopup();
 }
